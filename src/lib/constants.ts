@@ -1,0 +1,4 @@
+export const MASTER_TOR_BUSINESS_ID = "11111111-1111-4111-8111-111111111111";
+export const MASTER_TOR_BRANCH_ID = "22222222-2222-4222-8222-222222222222";
+export const MASTER_TOR_TIMEZONE = "Asia/Jerusalem";
+export const MASTER_TOR_NAME = "מאסטר-תור — מתן אלון";

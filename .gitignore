@@ -1,0 +1,15 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+.supabase-cli-home/
+supabase/.temp/
+supabase/.branches/
+supabase/.sessions/
+supabase/.env
+supabase/.env.local
+artifacts/
