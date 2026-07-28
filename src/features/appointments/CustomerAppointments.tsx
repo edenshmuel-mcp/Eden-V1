@@ -30,6 +30,7 @@ export default function CustomerAppointments() {
   const [rescheduleDate, setRescheduleDate] = React.useState("");
   const [slots, setSlots] = React.useState<AvailableSlot[]>([]);
   const [selectedStartsAt, setSelectedStartsAt] = React.useState("");
+  const [pendingCancelId, setPendingCancelId] = React.useState("");
 
   const load = React.useCallback(async () => {
     setLoading(true);
@@ -78,12 +79,15 @@ export default function CustomerAppointments() {
     }
   };
 
-  const handleCancel = async (appointmentId: string) => {
-    if (!window.confirm("לבטל את התור? השעה תשוחרר להזמנות אחרות.")) return;
+  const handleCancel = async () => {
+    const appointmentId = pendingCancelId;
+    if (!appointmentId) return;
+
     setActionId(appointmentId);
     setError("");
     try {
       await cancelAppointment(appointmentId, "בוטל על ידי הלקוח");
+      setPendingCancelId("");
       await load();
     } catch (cancelError) {
       setError(getPublicErrorMessage(cancelError, "לא הצלחנו לבטל את התור."));
@@ -229,7 +233,7 @@ export default function CustomerAppointments() {
               <button
                 type="button"
                 disabled={actionId === appointment.id}
-                onClick={() => handleCancel(appointment.id)}
+                onClick={() => setPendingCancelId(appointment.id)}
                 className="icon-action icon-action--danger"
                 title="ביטול תור"
                 aria-label="ביטול תור"
@@ -240,6 +244,69 @@ export default function CustomerAppointments() {
           </article>
         ))}
       </div>
+
+      {pendingCancelId && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/55 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.currentTarget === event.target && !actionId) {
+              setPendingCancelId("");
+            }
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="cancel-appointment-title"
+            aria-describedby="cancel-appointment-description"
+            className="w-full max-w-md rounded-3xl border border-white/20 bg-white p-6 text-right shadow-2xl"
+          >
+            <div className="mb-5 flex items-start gap-4">
+              <span
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-rose-50 text-rose-600"
+                aria-hidden="true"
+              >
+                <Trash2 />
+              </span>
+              <div>
+                <h3
+                  id="cancel-appointment-title"
+                  className="text-xl font-bold text-gray-950"
+                >
+                  לבטל את התור?
+                </h3>
+                <p
+                  id="cancel-appointment-description"
+                  className="mt-2 text-sm leading-6 text-gray-600"
+                >
+                  לאחר האישור התור יסומן כמבוטל והשעה תשתחרר מיד להזמנות
+                  אחרות.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <button
+                type="button"
+                disabled={Boolean(actionId)}
+                onClick={() => setPendingCancelId("")}
+                className="rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-bold text-gray-700 transition hover:bg-gray-50 disabled:opacity-50"
+              >
+                חזרה
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(actionId)}
+                onClick={handleCancel}
+                className="rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-rose-700 disabled:opacity-50"
+              >
+                {actionId ? "מבטלים את התור..." : "אישור ביטול התור"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

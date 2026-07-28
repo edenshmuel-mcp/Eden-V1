@@ -19,6 +19,43 @@ end;
 $$;
 grant execute on function pg_temp.capture_error(text) to public;
 
+do $$
+begin
+  if not exists (
+    select 1
+    from auth.users
+    where lower(email) = 'nadavb234@gmail.com'
+  ) then
+    insert into auth.users (
+      id,
+      instance_id,
+      aud,
+      role,
+      email,
+      encrypted_password,
+      email_confirmed_at,
+      raw_app_meta_data,
+      raw_user_meta_data,
+      created_at,
+      updated_at
+    )
+    values (
+      '90000000-0000-4000-8000-000000000001',
+      '00000000-0000-0000-0000-000000000000',
+      'authenticated',
+      'authenticated',
+      'nadavb234@gmail.com',
+      crypt('OwnerPass123!', gen_salt('bf')),
+      now(),
+      '{"provider":"email","providers":["email"]}',
+      '{"full_name":"נדב"}',
+      now(),
+      now()
+    );
+  end if;
+end;
+$$;
+
 insert into auth.users (
   id,
   instance_id,
@@ -33,19 +70,6 @@ insert into auth.users (
   updated_at
 )
 values
-  (
-    '90000000-0000-4000-8000-000000000001',
-    '00000000-0000-0000-0000-000000000000',
-    'authenticated',
-    'authenticated',
-    'nadavb234@gmail.com',
-    crypt('OwnerPass123!', gen_salt('bf')),
-    now(),
-    '{"provider":"email","providers":["email"]}',
-    '{"full_name":"נדב"}',
-    now(),
-    now()
-  ),
   (
     '90000000-0000-4000-8000-000000000002',
     '00000000-0000-0000-0000-000000000000',
@@ -226,7 +250,11 @@ select is(
     select role::text
     from public.business_memberships
     where business_id = '11111111-1111-4111-8111-111111111111'
-      and user_id = '90000000-0000-4000-8000-000000000001'
+      and user_id = (
+        select id
+        from auth.users
+        where lower(email) = 'nadavb234@gmail.com'
+      )
   ),
   'owner',
   'nadavb234@gmail.com receives the owner membership from the auth trigger'
@@ -287,7 +315,15 @@ select is(
 );
 reset role;
 
-select set_config('request.jwt.claim.sub', '90000000-0000-4000-8000-000000000001', true);
+select set_config(
+  'request.jwt.claim.sub',
+  (
+    select id::text
+    from auth.users
+    where lower(email) = 'nadavb234@gmail.com'
+  ),
+  true
+);
 set local role authenticated;
 select is(
   (select count(*) from public.appointments),
