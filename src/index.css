@@ -2760,6 +2760,19 @@ svg {
   transform: translateY(-50%);
 }
 
+.admin-reschedule-fields .brand-date-picker__trigger,
+.admin-reschedule-fields .brand-time-picker select {
+  min-height: 56px;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.admin-reschedule-fields .brand-date-picker__trigger svg,
+.admin-reschedule-fields .brand-time-picker > svg {
+  width: 20px;
+  height: 20px;
+}
+
 .brand-date-picker__popover {
   position: absolute;
   z-index: 80;
