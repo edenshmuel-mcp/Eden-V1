@@ -2806,19 +2806,19 @@ svg {
   line-height: 1.5;
 }
 
-.admin-overview__supporting {
+.admin-overview .admin-overview__supporting {
   font-weight: 600;
 }
 
-.admin-overview__meta {
+.admin-overview .admin-overview__meta {
   color: #514a43 !important;
   font-size: 13px !important;
   font-weight: 650;
 }
 
-.admin-overview__date {
+.admin-overview .admin-overview__date {
   color: #625b53 !important;
-  font-size: 12px !important;
+  font-size: 13px !important;
   font-weight: 650;
 }
 
