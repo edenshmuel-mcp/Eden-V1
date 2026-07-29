@@ -2661,6 +2661,207 @@ svg {
   font-weight: 700 !important;
 }
 
+.brand-date-picker {
+  position: relative;
+  width: 100%;
+}
+
+.brand-date-picker__trigger {
+  display: flex;
+  width: 100%;
+  min-height: 42px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 1px solid #d8cfc3;
+  border-radius: 12px;
+  padding: 8px 12px;
+  color: var(--ink);
+  background: #fffdfa;
+  font-size: 13px;
+  font-weight: 700;
+  text-align: right;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    background 160ms ease;
+}
+
+.brand-date-picker__trigger:hover,
+.brand-date-picker__trigger[aria-expanded="true"] {
+  border-color: var(--champagne);
+  background: #fffaf5;
+  box-shadow: 0 0 0 3px rgba(182, 149, 109, 0.13);
+}
+
+.brand-date-picker__trigger svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 auto;
+  color: var(--champagne-dark);
+}
+
+.brand-date-picker__placeholder {
+  color: var(--muted);
+  letter-spacing: 0.04em;
+}
+
+.brand-date-picker__popover {
+  position: absolute;
+  z-index: 80;
+  inset-block-start: calc(100% + 8px);
+  inset-inline-start: 0;
+  width: min(320px, calc(100vw - 48px));
+  overflow: hidden;
+  border: 1px solid #d8cfc3;
+  border-radius: 20px;
+  padding: 12px;
+  color: var(--ink);
+  background: #fffdfa;
+  box-shadow: 0 24px 65px rgba(35, 29, 22, 0.22);
+  animation: date-picker-enter 170ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.brand-date-picker__heading {
+  display: grid;
+  grid-template-columns: 36px 1fr 36px;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  border-radius: 14px;
+  padding: 6px;
+  color: #fffaf2;
+  background: var(--ink);
+}
+
+.brand-date-picker__heading strong {
+  text-align: center;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.brand-date-picker__heading button {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 10px;
+  color: #fffaf2;
+  transition:
+    color 150ms ease,
+    background 150ms ease;
+}
+
+.brand-date-picker__heading button:hover {
+  color: var(--ink);
+  background: var(--champagne);
+}
+
+.brand-date-picker__heading svg {
+  width: 17px;
+  height: 17px;
+}
+
+.brand-date-picker__weekdays,
+.brand-date-picker__days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.brand-date-picker__weekdays {
+  margin-block: 12px 6px;
+}
+
+.brand-date-picker__weekdays span {
+  color: var(--champagne-dark);
+  font-size: 10px;
+  font-weight: 900;
+  text-align: center;
+}
+
+.brand-date-picker__days button {
+  display: grid;
+  aspect-ratio: 1;
+  min-width: 0;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: var(--ink);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 750;
+  transition:
+    color 140ms ease,
+    border-color 140ms ease,
+    background 140ms ease,
+    transform 140ms ease;
+}
+
+.brand-date-picker__days button:hover {
+  border-color: rgba(182, 149, 109, 0.32);
+  background: #f3ede4;
+  transform: translateY(-1px);
+}
+
+.brand-date-picker__days button.is-outside {
+  color: #b8afa4;
+}
+
+.brand-date-picker__days button.is-today {
+  border-color: var(--champagne);
+  color: var(--champagne-dark);
+}
+
+.brand-date-picker__days button.is-selected {
+  border-color: var(--ink);
+  color: #fffaf2;
+  background: var(--ink);
+  box-shadow: 0 6px 14px rgba(27, 25, 22, 0.18);
+}
+
+.brand-date-picker__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-block-start: 10px;
+  border-block-start: 1px solid #e9e2d8;
+  padding: 10px 4px 0;
+}
+
+.brand-date-picker__footer button {
+  border-radius: 9px;
+  padding: 6px 10px;
+  color: var(--ink);
+  background: var(--champagne);
+  font-size: 11px;
+  font-weight: 850;
+}
+
+.brand-date-picker__footer span {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+@keyframes date-picker-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .brand-date-picker__popover {
+    animation: none;
+  }
+}
+
 .admin-customers > div:first-child {
   border-color: #d8cfc3 !important;
   border-radius: 18px !important;
