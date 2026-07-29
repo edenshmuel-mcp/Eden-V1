@@ -72,47 +72,30 @@ export async function createAppointment(
 ) {
   requireSupabaseConfiguration();
 
-  if (mode === "guest") {
-    const { data, error } = await supabase.functions.invoke(
-      "create-guest-appointment",
-      {
-        body: {
-          businessId: input.businessId,
-          branchId: input.branchId,
-          staffId: input.staffId,
-          serviceId: input.serviceId,
-          optionIds: input.optionIds,
-          startsAt: input.startsAt,
-          fullName: input.fullName,
-          phone: input.phone,
-          email: input.email,
-          notes: input.notes,
-        },
-      },
-    );
-    if (error) {
-      const context = await error.context?.json?.().catch(() => null);
-      throw new Error(context?.error || error.message || "booking_failed");
-    }
-    return data.appointment as Record<string, unknown>;
-  }
-
-  const { data, error } = await supabase.rpc(
-    "create_authenticated_appointment",
+  const { data, error } = await supabase.functions.invoke(
+    "create-guest-appointment",
     {
-      p_business_id: input.businessId,
-      p_branch_id: input.branchId,
-      p_staff_id: input.staffId,
-      p_service_id: input.serviceId,
-      p_option_ids: input.optionIds,
-      p_starts_at: input.startsAt,
-      p_full_name: input.fullName,
-      p_phone: input.phone,
-      p_notes: input.notes || null,
+      body: {
+        bookingMode: mode,
+        businessId: input.businessId,
+        branchId: input.branchId,
+        staffId: input.staffId,
+        serviceId: input.serviceId,
+        optionIds: input.optionIds,
+        startsAt: input.startsAt,
+        fullName: input.fullName,
+        phone: input.phone,
+        email: input.email,
+        notes: input.notes,
+      },
     },
   );
-  rpcError(error);
-  return data as Record<string, unknown>;
+  if (error) {
+    const context = await error.context?.json?.().catch(() => null);
+    throw new Error(context?.error || error.message || "booking_failed");
+  }
+  if (!data?.appointment) throw new Error("booking_failed");
+  return data.appointment as Record<string, unknown>;
 }
 
 export async function createAdminAppointment(input: AppointmentMutationInput) {

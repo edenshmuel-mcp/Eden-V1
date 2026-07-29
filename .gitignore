@@ -13,3 +13,5 @@ supabase/.sessions/
 supabase/.env
 supabase/.env.local
 artifacts/
+
+.vercel

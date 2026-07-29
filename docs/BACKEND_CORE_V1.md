@@ -9,7 +9,7 @@ Backend Core V1 פרוס ומחובר לפרויקט:
 - Region: `eu-central-1` — Central EU (Frankfurt)
 - Organization: `eden`
 
-הפרויקט הישן `eden_v2` ב־Seoul לא שונה. כל שבעת ה־migrations הוחלו ב־Frankfurt,
+הפרויקט הישן `eden_v2` ב־Seoul לא שונה. כל שמונת ה־migrations הוחלו ב־Frankfurt,
 שתי ה־Edge Functions פרוסות, משתני ה־Edge המקומיים הוגדרו, וה־Frontend המקומי
 מחובר באמצעות publishable key בלבד.
 
@@ -19,6 +19,10 @@ Backend Core V1 פרוס ומחובר לפרויקט:
 - כל מחיר, משך, הרשאה וזמינות מחושבים מחדש ב־PostgreSQL.
 - הזמנת אורח עוברת דרך `create-guest-appointment` עם rate limit ו־service role
   שנשאר ב־Edge Runtime בלבד.
+- אותה Edge Function מטפלת גם בהזמנה של משתמש מחובר, אבל מאמתת את ה־Bearer
+  token ומבצעת את ה־RPC בהרשאת המשתמש ולא באמצעות service role.
+- לאחר שמירת תור היא מנסה לשלוח WhatsApp דרך Green API רק אם הוגדרו secrets.
+  כשל בשליחה נרשם בלוג ומוחזר כסטטוס התראה, בלי לבטל את התור.
 - הזמנת עובד עוברת דרך `invite-staff`; רק `owner` מאומת רשאי להזמין, והשיוך
   לטבלאות העסק מתבצע בטרנזקציה במסד.
 - תפקידי העסק נשמרים ב־`business_memberships`. `user_metadata` משמש רק לשם
@@ -43,6 +47,8 @@ Backend Core V1 פרוס ומחובר לפרויקט:
 6. `20260728131355_booking_security_hardening.sql` — rate limit להזמנות אורח.
 7. `20260728210220_advisor_hardening.sql` — הסרת אינדקס GiST כפול והעברת
    `btree_gist` לסכמת `extensions`.
+8. `20260729103600_fix_staff_time_off_rls.sql` — קריאת חסימות לעובד דרך
+   helper מאובטח, בלי לחשוף `staff_profiles.user_id` ללקוח.
 
 הטבלאות:
 
@@ -100,6 +106,9 @@ Edge Functions:
 VITE_SUPABASE_URL=https://PROJECT_REF.supabase.co
 VITE_SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
 VITE_APP_URL=https://APP_DOMAIN
+VITE_ENABLE_GOOGLE_AUTH=false
+VITE_ENABLE_APPLE_AUTH=false
+VITE_ENABLE_WHATSAPP_NOTIFICATIONS=false
 ```
 
 Edge Function secrets:
@@ -107,6 +116,9 @@ Edge Function secrets:
 ```dotenv
 APP_ALLOWED_ORIGINS=https://APP_DOMAIN
 APP_URL=https://APP_DOMAIN
+GREEN_API_ID_INSTANCE=
+GREEN_API_TOKEN_INSTANCE=
+GREEN_API_BASE_URL=https://api.green-api.com
 ```
 
 `SUPABASE_URL` ו־`SUPABASE_SERVICE_ROLE_KEY` מוזרקים אוטומטית ל־Edge Runtime.
@@ -121,10 +133,16 @@ APP_URL=https://APP_DOMAIN
 - `APP_URL`: `http://localhost:3000`.
 - Site URL: `http://localhost:3000`.
 - Redirect URLs: localhost/127.0.0.1 בפורטים 3000 ו־3010.
+- פרויקט Vercel `mastertor` קושר מקומית, `vercel.json` וכותרות האבטחה מוכנים,
+  ומשתני ה־Production הציבוריים הוגדרו. כתובת חיצונית דורשת השלמת העלאת
+  Preview ועדכון ה־origin/redirect לאותה כתובת.
 
 שתי הפונקציות מוגדרות `verify_jwt=false` בשער Supabase כי כל אחת מבצעת אימות
 מותאם בתוך הקוד: הזמנת אורח מוגבלת לפי origin, payload ו־rate limit; הזמנת
-עובד דורשת Bearer Session ובודקת membership מסוג `owner`.
+עובד דורשת Bearer Session, מאמתת אותו באמצעות `auth.getUser` ובודקת membership
+פעיל מסוג `owner`. הגדרת ה־Dashboard נקראת `Verify JWT with legacy secret`
+ומציינת במפורש שהיא מקבלת JWT שנחתם במפתח ה־legacy בלבד וממליצה להשאיר אותה
+כבויה כאשר האימות מבוצע בקוד. לכן זהו צורך טכני אמיתי ולא עקיפה של הרשאות.
 
 ## Auth והגדרות ידניות
 
@@ -138,6 +156,8 @@ APP_URL=https://APP_DOMAIN
    ייצור profile ו־membership מסוג `owner`.
 6. לעדכן את פרטי העסק ב־seed/טבלת `businesses`: טלפון, כתובת ואימייל שירות.
 7. לבטל ולסובב אצל Green API את הטוקן שהיה בקוד הישן.
+8. להפעלת WhatsApp לספק `GREEN_API_ID_INSTANCE` ו־
+   `GREEN_API_TOKEN_INSTANCE` כ־Edge Function Secrets בלבד.
 
 אם Google/Apple עדיין לא הוגדרו, Email/password ואורח ממשיכים לעבוד.
 
@@ -161,19 +181,27 @@ deno check --config supabase/functions/invite-staff/deno.json supabase/functions
 תוצאות האימות על `mastertor-prod`:
 
 - pgTAP Database/RLS: ‏23/23 עברו.
-- E2E: התחברות, יצירת תור, הצגה תחת RLS, שינוי מועד וביטול עברו; משתמש ותורי
-  הבדיקה נמחקו בסיום.
+- E2E: הזמנת אורח בדסקטופ ובמובייל, שמירה אמיתית, Google Calendar, הורדת ICS,
+  RTL ללא גלילה אופקית ומניעת חפיפה עברו.
+- Admin UI: התור הוזז מ־09:00 ל־10:00, בוטל דרך חלון האישור ונעלם; כל משבצות
+  10:00 חזרו להציג “+ קבע תור”. משתמש ותורי הבדיקה נמחקו בסיום.
 - Edge endpoints: שתי הפונקציות החיות החזירו תשובות validation מהשרת.
 - TypeScript: עבר.
 - Production build: עבר.
 - Deno check לשתי הפונקציות: עבר.
-- Security Advisor: ‏0 errors, ‏11 warnings, ‏0 info.
+- Security Advisor: ‏0 errors, ‏12 warnings, ‏0 info.
 - Performance Advisor: ‏0 errors, ‏11 warnings, ‏14 info.
 
-אזהרות ה־Security הנותרות הן עבור RPCs מסוג `SECURITY DEFINER` שמבצעים
-טרנזקציות, חישוב מחיר/משך ובדיקות הרשאה מפורשות. אזהרות ה־Performance הנותרות
-הן על מדיניות קריאה וניהול permissive נפרדות באותן טבלאות. האינדקס הכפול
-והרחבת `btree_gist` בסכמת `public` תוקנו.
+11 מאזהרות ה־Security הן עבור RPCs מסוג `SECURITY DEFINER`: פונקציית זמינות
+ציבורית אחת ופונקציות למשתמש מחובר שמבצעות טרנזקציות, חישוב מחיר/משך ובדיקות
+הרשאה מפורשות. לכל 24 פונקציות ה־definer בסכמות `public`/`private` יש
+`search_path` קבוע; רק פונקציית הזמינות ניתנת ל־anon. האזהרה ה־12 היא
+`Leaked Password Protection Disabled`, הגדרת Auth שאינה נדרשת לזרימת האורח
+אך מומלץ להפעיל לפני שימוש נרחב בסיסמאות.
+
+11 אזהרות ה־Performance הן על policies נפרדים לקריאה ציבורית ולניהול מאומת
+ב־11 טבלאות קטלוג/הגדרות. הן יוצרות בדיקה נוספת בלבד ואינן תקלה בזרימת
+ההדגמה. האינדקס הכפול והרחבת `btree_gist` בסכמת `public` תוקנו.
 
 ## אבטחה ותפעול
 

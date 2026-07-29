@@ -43,6 +43,9 @@ export default function AuthPage({
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const googleAuthEnabled = import.meta.env.VITE_ENABLE_GOOGLE_AUTH === "true";
+  const appleAuthEnabled = import.meta.env.VITE_ENABLE_APPLE_AUTH === "true";
+  const socialAuthEnabled = googleAuthEnabled || appleAuthEnabled;
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -403,33 +406,41 @@ export default function AuthPage({
             </button>
           </form>
 
-          <div className="relative my-6 text-center">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-[#e5e7eb]" />
-            </div>
-            <span className="relative px-4 text-xs font-medium text-[#9ca3af] bg-white">או</span>
-          </div>
+          {socialAuthEnabled && (
+            <>
+              <div className="relative my-6 text-center">
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-[#e5e7eb]" />
+                </div>
+                <span className="relative px-4 text-xs font-medium text-[#9ca3af] bg-white">או</span>
+              </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <button
-              type="button"
-              disabled={loading || !isSupabaseConfigured}
-              onClick={() => handleSocialClick("google")}
-              className="flex items-center justify-center gap-2.5 px-4 py-3 bg-[#f9fafb] hover:bg-[#f3f4f6] text-[#374151] border border-[#e5e7eb] rounded-2xl text-xs font-semibold disabled:opacity-60"
-            >
-              <FontAwesomeIcon icon={faGoogle} className="auth-provider-icon auth-provider-icon--google" />
-              <span>Google</span>
-            </button>
-            <button
-              type="button"
-              disabled={loading || !isSupabaseConfigured}
-              onClick={() => handleSocialClick("apple")}
-              className="flex items-center justify-center gap-2.5 px-4 py-3 bg-[#111827] hover:bg-black text-white rounded-2xl text-xs font-semibold disabled:opacity-60"
-            >
-              <FontAwesomeIcon icon={faApple} className="auth-provider-icon auth-provider-icon--apple" />
-              <span>Apple</span>
-            </button>
-          </div>
+              <div className={`grid gap-4 ${googleAuthEnabled && appleAuthEnabled ? "grid-cols-2" : "grid-cols-1"}`}>
+                {googleAuthEnabled && (
+                  <button
+                    type="button"
+                    disabled={loading || !isSupabaseConfigured}
+                    onClick={() => handleSocialClick("google")}
+                    className="flex items-center justify-center gap-2.5 px-4 py-3 bg-[#f9fafb] hover:bg-[#f3f4f6] text-[#374151] border border-[#e5e7eb] rounded-2xl text-xs font-semibold disabled:opacity-60"
+                  >
+                    <FontAwesomeIcon icon={faGoogle} className="auth-provider-icon auth-provider-icon--google" />
+                    <span>Google</span>
+                  </button>
+                )}
+                {appleAuthEnabled && (
+                  <button
+                    type="button"
+                    disabled={loading || !isSupabaseConfigured}
+                    onClick={() => handleSocialClick("apple")}
+                    className="flex items-center justify-center gap-2.5 px-4 py-3 bg-[#111827] hover:bg-black text-white rounded-2xl text-xs font-semibold disabled:opacity-60"
+                  >
+                    <FontAwesomeIcon icon={faApple} className="auth-provider-icon auth-provider-icon--apple" />
+                    <span>Apple</span>
+                  </button>
+                )}
+              </div>
+            </>
+          )}
 
           <button
             type="button"

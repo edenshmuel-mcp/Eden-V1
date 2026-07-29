@@ -36,6 +36,9 @@ export default function StepDetails({
   selectedTime,
   isWaitlisted
 }: StepDetailsProps) {
+  const whatsAppNotificationsEnabled =
+    import.meta.env.VITE_ENABLE_WHATSAPP_NOTIFICATIONS === "true";
+
   return (
     <div className="booking-step details-step">
       <p className="step-intro">
@@ -105,7 +108,9 @@ export default function StepDetails({
             autoComplete="tel"
           />
           <p className="text-[10px] text-gray-400 mr-1 font-light">
-            * בסיום הלחיצה יישלח אישור אוטומטי מיידי למספר זה.
+            {whatsAppNotificationsEnabled
+              ? "* בסיום הלחיצה יישלח אישור אוטומטי מיידי למספר זה."
+              : "* המספר ישמש את המספרה ליצירת קשר בנוגע לתור."}
           </p>
         </div>
 
@@ -140,7 +145,11 @@ export default function StepDetails({
             {loading ? (
               <>
                 <div className="w-4 h-4 border-2 border-brand-purple border-t-transparent rounded-full animate-spin" />
-                <span>שולח הודעה ומאשר...</span>
+                <span>
+                  {whatsAppNotificationsEnabled
+                    ? "שולח הודעה ומאשר..."
+                    : "שומר ומאשר..."}
+                </span>
               </>
             ) : (
               <>

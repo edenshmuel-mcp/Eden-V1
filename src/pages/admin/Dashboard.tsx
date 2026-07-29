@@ -5,7 +5,7 @@ import {
   Settings, Award, Sparkles, Check, Play, UserX, Crown, 
   Trash2, Send, Clock, Phone, Mail, AlertTriangle, HelpCircle,
   TrendingDown, ChevronLeft, ChevronRight, BarChart3,
-  RefreshCw, UserPlus, Shield, Menu, X, SlidersHorizontal, Eye
+  RefreshCw, UserPlus, Shield, Menu, X, SlidersHorizontal, Eye, CalendarClock
 } from "lucide-react";
 import {
   deactivateStaff,
@@ -22,6 +22,7 @@ import {
 import {
   cancelAppointment,
   createAdminAppointment,
+  rescheduleAppointment,
   setAppointmentStatus,
   appointmentStartFromLocal,
 } from "../../services/appointments";
@@ -201,6 +202,10 @@ export default function Dashboard({
   const [formError, setFormError] = useState("");
   const [formSuccess, setFormSuccess] = useState("");
   const [manualServices, setManualServices] = useState<any[]>([]);
+  const [rescheduleTarget, setRescheduleTarget] = useState<Appointment | null>(null);
+  const [rescheduleForm, setRescheduleForm] = useState({ date: "", time: "" });
+  const [rescheduleError, setRescheduleError] = useState("");
+  const [rescheduleSaving, setRescheduleSaving] = useState(false);
 
   // Staff Filter
   const [selectedStaffFilter, setSelectedStaffFilter] = useState<string>("all");
@@ -816,6 +821,47 @@ export default function Dashboard({
         }
       }
     );
+  };
+
+  const openRescheduleModal = (appointment: Appointment) => {
+    setRescheduleTarget(appointment);
+    setRescheduleForm({ date: appointment.date, time: appointment.time });
+    setRescheduleError("");
+  };
+
+  const closeRescheduleModal = () => {
+    if (rescheduleSaving) return;
+    setRescheduleTarget(null);
+    setRescheduleError("");
+  };
+
+  const handleRescheduleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget as HTMLFormElement);
+    const requestedDate = String(formData.get("date") || rescheduleForm.date);
+    const requestedTime = String(formData.get("time") || rescheduleForm.time);
+
+    if (!rescheduleTarget || !requestedDate || !requestedTime) {
+      setRescheduleError("נא לבחור תאריך ושעה חדשים.");
+      return;
+    }
+
+    setRescheduleSaving(true);
+    setRescheduleError("");
+    try {
+      await rescheduleAppointment(
+        rescheduleTarget.id,
+        appointmentStartFromLocal(requestedDate, requestedTime),
+      );
+      await fetchDashboardData();
+      setRescheduleTarget(null);
+    } catch (err) {
+      setRescheduleError(
+        getPublicErrorMessage(err, "לא הצלחנו לשנות את מועד התור."),
+      );
+    } finally {
+      setRescheduleSaving(false);
+    }
   };
 
   const handleEmptySlotClick = (dateStr: string, timeStr: string) => {
@@ -1794,6 +1840,99 @@ export default function Dashboard({
                 </div>
               )}
 
+              {rescheduleTarget && (
+                <div
+                  className="admin-modal-backdrop fixed inset-0 z-[999] flex items-center justify-center bg-gray-900/60 p-4 backdrop-blur-xs"
+                  dir="rtl"
+                >
+                  <div className="admin-modal w-full max-w-md space-y-5 rounded-3xl border border-gray-150 bg-white p-6 text-right shadow-2xl animate-scale-up">
+                    <div className="flex items-start justify-between gap-4 border-b pb-4">
+                      <button
+                        type="button"
+                        onClick={closeRescheduleModal}
+                        disabled={rescheduleSaving}
+                        className="rounded-lg p-1 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-650 disabled:cursor-not-allowed disabled:opacity-50"
+                        aria-label="סגור שינוי מועד"
+                      >
+                        <X className="h-5 w-5" />
+                      </button>
+                      <div>
+                        <h4 className="text-base font-extrabold text-brand-purple">
+                          שינוי מועד תור
+                        </h4>
+                        <p className="mt-1 text-xs text-gray-500">
+                          {rescheduleTarget.customerName} · {rescheduleTarget.serviceName}
+                        </p>
+                      </div>
+                    </div>
+
+                    {rescheduleError && (
+                      <div
+                        className="rounded-xl border border-rose-100 bg-rose-50 p-3 text-center text-xs font-bold text-rose-800"
+                        role="alert"
+                      >
+                        {rescheduleError}
+                      </div>
+                    )}
+
+                    <form onSubmit={handleRescheduleSubmit} className="space-y-4">
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <label className="space-y-1 text-[10px] font-bold text-gray-500">
+                          <span className="block">תאריך חדש</span>
+                          <input
+                            type="date"
+                            name="date"
+                            required
+                            value={rescheduleForm.date}
+                            onChange={(event) =>
+                              setRescheduleForm((current) => ({
+                                ...current,
+                                date: event.target.value,
+                              }))
+                            }
+                            className="w-full rounded-xl border px-3 py-2 text-xs outline-none focus:border-brand-purple"
+                          />
+                        </label>
+                        <label className="space-y-1 text-[10px] font-bold text-gray-500">
+                          <span className="block">שעה חדשה</span>
+                          <input
+                            type="time"
+                            name="time"
+                            required
+                            value={rescheduleForm.time}
+                            onChange={(event) =>
+                              setRescheduleForm((current) => ({
+                                ...current,
+                                time: event.target.value,
+                              }))
+                            }
+                            className="w-full rounded-xl border px-3 py-2 text-left font-mono text-xs outline-none focus:border-brand-purple"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 border-t border-gray-100 pt-4">
+                        <button
+                          type="submit"
+                          disabled={rescheduleSaving}
+                          className="rounded-xl bg-brand-purple px-5 py-2.5 text-xs font-bold text-white transition-colors hover:bg-brand-purple-hover disabled:cursor-wait disabled:opacity-60"
+                        >
+                          {rescheduleSaving ? "שומר מועד..." : "שמור מועד חדש"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={closeRescheduleModal}
+                          disabled={rescheduleSaving}
+                          className="rounded-xl bg-gray-100 px-5 py-2.5 text-xs font-bold text-gray-700 transition-colors hover:bg-gray-200 disabled:opacity-50"
+                        >
+                          ביטול
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
+
               {/* Weekly Agenda Grid Display for calendar */}
               <div className="admin-calendar__grid bg-white border border-gray-150 rounded-3xl p-6 shadow-2xs overflow-x-auto" dir="ltr">
                 <div className="min-w-[800px] space-y-2">
@@ -1861,14 +2000,27 @@ export default function Dashboard({
                                 <div key={day.dateStr + timeSlot} className="admin-calendar__cell col-span-1 p-1.5 border-l border-gray-100 flex flex-col justify-between min-h-[90px]">
                                   <div className={`admin-calendar__appointment p-2.5 rounded-xl border flex flex-col gap-1.5 text-right h-full shadow-3xs hover:shadow-2xs transition-all ${cardBg}`}>
                                     <div className="flex justify-between items-start gap-1">
-                                      <button
-                                        onClick={() => handleDeleteAppointment(app.id)}
-                                        className="text-gray-400 hover:text-rose-600 transition-colors p-0.5 rounded cursor-pointer shrink-0"
-                                        title="בטל / מחק תור"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
-                                      
+                                      <div className="flex shrink-0 items-center gap-0.5">
+                                        <button
+                                          onClick={() => handleDeleteAppointment(app.id)}
+                                          className="rounded p-0.5 text-gray-400 transition-colors hover:text-rose-600"
+                                          title="בטל / מחק תור"
+                                          aria-label={`בטל תור של ${app.customerName}`}
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </button>
+                                        {!app.isDummy && (
+                                          <button
+                                            onClick={() => openRescheduleModal(app)}
+                                            className="rounded p-0.5 text-gray-400 transition-colors hover:text-brand-purple"
+                                            title="שינוי מועד תור"
+                                            aria-label={`שינוי מועד תור של ${app.customerName}`}
+                                          >
+                                            <CalendarClock className="h-3.5 w-3.5" />
+                                          </button>
+                                        )}
+                                      </div>
+
                                       <div className="space-y-0.5 flex-1 min-w-0">
                                         <div className="flex flex-row items-center justify-start gap-1">
                                           <h5 className="font-extrabold text-xs text-gray-900 truncate leading-none">

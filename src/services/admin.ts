@@ -46,6 +46,7 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
         staff:staff_profiles(display_name),
         service:services(name)
       `)
+      .in("status", ["pending", "confirmed", "in_progress", "completed"])
       .order("starts_at", { ascending: true }),
     supabase
       .from("customers")
@@ -67,13 +68,25 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
       .order("starts_at"),
   ]);
 
-  [
-    appointmentsResult.error,
-    customersResult.error,
-    staffResult.error,
-    hoursResult.error,
-    timeOffResult.error,
-  ].forEach(throwIfError);
+  const adminResults = [
+    ["appointments", appointmentsResult.error],
+    ["customers", customersResult.error],
+    ["staff", staffResult.error],
+    ["working_hours", hoursResult.error],
+    ["time_off", timeOffResult.error],
+  ] as const;
+  adminResults.forEach(([resource, error]) => {
+    if (error) {
+      console.error(
+        `[MasterTor admin] Failed to load ${resource}: ${JSON.stringify({
+          code: error.code,
+          message: error.message,
+          details: error.details,
+        })}`,
+      );
+    }
+    throwIfError(error);
+  });
 
   const bookedAppointments = ((appointmentsResult.data || []) as any[]).map((row) => ({
     id: row.id,
