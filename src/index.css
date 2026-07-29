@@ -2630,13 +2630,19 @@ svg {
 
 .admin-calendar__empty-slot {
   border-color: #ded6cb !important;
-  color: #958b80 !important;
+  color: #111111 !important;
   background: rgba(255, 253, 250, 0.35) !important;
+}
+
+.admin-calendar__empty-slot svg,
+.admin-calendar__empty-slot span {
+  color: #111111 !important;
+  opacity: 1 !important;
 }
 
 .admin-calendar__empty-slot:hover {
   border-color: var(--champagne) !important;
-  color: var(--champagne-dark) !important;
+  color: #111111 !important;
   background: #f5ede2 !important;
 }
 
