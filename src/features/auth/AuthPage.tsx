@@ -3,6 +3,7 @@ import {
   Check,
   Eye,
   EyeOff,
+  KeyRound,
   Lock,
   Mail,
   Scissors,
@@ -13,6 +14,7 @@ import { faApple, faGoogle } from "@fortawesome/free-brands-svg-icons";
 import {
   requestPasswordReset,
   signInWithEmail,
+  signInWithDemoPin,
   signInWithProvider,
   signUpWithEmail,
   updatePassword,
@@ -33,12 +35,13 @@ export default function AuthPage({
   passwordRecovery = false,
   onPasswordRecoveryComplete,
 }: AuthPageProps) {
-  const [activeTab, setActiveTab] = useState<"login" | "register">("login");
+  const [activeTab, setActiveTab] = useState<"login" | "register" | "pin">("login");
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [fullName, setFullName] = useState("");
+  const [pin, setPin] = useState("");
   const [agreeTerms, setAgreeTerms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState("");
@@ -97,6 +100,32 @@ export default function AuthPage({
             : "Apple Login עדיין לא הוגדר בפרויקט Supabase.",
         ),
       );
+      setLoading(false);
+    }
+  };
+
+  const handlePinSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError("");
+    setMessage("");
+
+    if (!/^\d{6}$/.test(pin)) {
+      setError("יש להזין קוד PIN בן 6 ספרות.");
+      return;
+    }
+
+    setLoading(true);
+    try {
+      await signInWithDemoPin(pin);
+      await onAuthSuccess();
+    } catch (pinError) {
+      setError(
+        getPublicErrorMessage(
+          pinError,
+          "לא הצלחנו להיכנס לאזור הניהול באמצעות ה־PIN.",
+        ),
+      );
+    } finally {
       setLoading(false);
     }
   };
@@ -239,7 +268,7 @@ export default function AuthPage({
         </div>
 
         <div className="auth-card">
-          <div className="flex p-1 bg-[#f3f4f6] rounded-2xl mb-8">
+          <div className="grid grid-cols-3 p-1 bg-[#f3f4f6] rounded-2xl mb-8">
             <button
               type="button"
               onClick={() => {
@@ -270,6 +299,21 @@ export default function AuthPage({
             >
               הרשמה
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab("pin");
+                setError("");
+                setMessage("");
+              }}
+              className={`py-3 px-1 text-xs sm:text-sm font-semibold text-center rounded-xl transition-all duration-300 ${
+                activeTab === "pin"
+                  ? "bg-white text-brand-purple shadow-sm font-bold scale-[1.01]"
+                  : "text-[#6b7280] hover:text-[#1f2937]"
+              }`}
+            >
+              כניסת אדמין
+            </button>
           </div>
 
           {!isSupabaseConfigured && (
@@ -278,7 +322,46 @@ export default function AuthPage({
             </p>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form
+            onSubmit={activeTab === "pin" ? handlePinSubmit : handleSubmit}
+            className="space-y-5"
+          >
+            {activeTab === "pin" ? (
+              <>
+                <div className="rounded-2xl border border-brand-purple/20 bg-brand-purple/5 p-4 text-center">
+                  <KeyRound className="mx-auto mb-2 h-6 w-6 text-brand-purple" aria-hidden="true" />
+                  <p className="text-sm font-black text-[#1f2937]">כניסה מהירה לאזור הניהול</p>
+                  <p className="mt-1 text-xs text-[#6b7280]">מיועד להדגמת מערכת מאסטר־תור</p>
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="admin-pin" className="block text-xs font-semibold text-[#374151] mr-1">
+                    קוד PIN
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="admin-pin"
+                      type="password"
+                      required
+                      inputMode="numeric"
+                      pattern="[0-9]{6}"
+                      minLength={6}
+                      maxLength={6}
+                      placeholder="••••••"
+                      value={pin}
+                      onChange={(event) => setPin(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                      autoComplete="one-time-code"
+                      className="w-full rounded-2xl border border-[#e5e7eb] bg-[#f9fafb] px-12 py-3.5 text-center text-xl font-black tracking-[0.45em] outline-none transition-all duration-200 focus:border-brand-purple focus:bg-white"
+                      aria-describedby="admin-pin-hint"
+                    />
+                    <KeyRound className="pointer-events-none absolute right-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[#9ca3af]" aria-hidden="true" />
+                  </div>
+                  <p id="admin-pin-hint" className="pt-1 text-center text-xs font-bold text-brand-purple">
+                    קוד הדגמה: 123456
+                  </p>
+                </div>
+              </>
+            ) : (
+              <>
             {activeTab === "register" && (
               <div className="space-y-1.5">
                 <label htmlFor="auth-full-name" className="text-xs font-semibold text-[#374151] block mr-1">
@@ -385,6 +468,8 @@ export default function AuthPage({
                 </span>
               </div>
             )}
+              </>
+            )}
 
             {error && (
               <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs font-semibold text-rose-700">
@@ -402,11 +487,17 @@ export default function AuthPage({
               disabled={loading || !isSupabaseConfigured}
               className="w-full py-4 bg-brand-purple hover:bg-brand-purple-hover disabled:opacity-60 text-white rounded-2xl text-sm font-semibold tracking-wide transition-all duration-300 shadow-md flex items-center justify-center gap-2 cursor-pointer"
             >
-              {loading ? "מתחבר..." : activeTab === "login" ? "כניסה לחשבון" : "יצירת חשבון חדש"}
+              {loading
+                ? "מתחבר..."
+                : activeTab === "pin"
+                  ? "כניסה לאזור הניהול"
+                  : activeTab === "login"
+                    ? "כניסה לחשבון"
+                    : "יצירת חשבון חדש"}
             </button>
           </form>
 
-          {socialAuthEnabled && (
+          {socialAuthEnabled && activeTab !== "pin" && (
             <>
               <div className="relative my-6 text-center">
                 <div className="absolute inset-0 flex items-center">

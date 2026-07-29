@@ -25,6 +25,11 @@ const errorMessages: Record<string, string> = {
   staff_invite_failed: "לא הצלחנו ליצור את חשבון העובד או לשלוח את ההזמנה.",
   cannot_change_owner: "לא ניתן לשנות את תפקיד בעל העסק דרך הזמנת עובד.",
   request_not_allowed: "הבקשה נחסמה מטעמי אבטחה.",
+  invalid_pin: "קוד ה־PIN אינו נכון.",
+  too_many_pin_attempts:
+    "בוצעו יותר מדי ניסיונות PIN. יש להמתין 15 דקות ולנסות שוב.",
+  pin_login_unavailable:
+    "כניסת ה־PIN אינה זמינה כרגע. אפשר להתחבר באמצעות אימייל וסיסמה.",
   guest_booking_disabled: "הזמנה כאורח אינה זמינה כרגע. יש להתחבר לחשבון.",
   booking_failed: "לא הצלחנו לשמור את התור. אפשר לנסות שוב.",
 };
