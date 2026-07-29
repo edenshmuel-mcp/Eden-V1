@@ -1,5 +1,13 @@
 import React from "react";
-import { ChevronRight, ChevronLeft, User, UserCheck } from "lucide-react";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import {
+  faCheck,
+  faChevronLeft,
+  faChevronRight,
+} from "@fortawesome/free-solid-svg-icons";
+import { Button } from "../../../components/ui/button";
+import malePortrait from "../../../assets/salon-mockups/stylist-matan.webp";
+import curlyHairPortrait from "../../../assets/salon-mockups/hair-curly.webp";
 
 interface StepGenderProps {
   selectedGender: "male" | "female" | "";
@@ -18,30 +26,30 @@ export default function StepGender({ selectedGender, onSelectGender, onNext, onP
   const showFemale = availableCategories ? availableCategories.female !== false : true;
 
   return (
-    <div className="space-y-6 text-right">
-      <p className="text-sm text-gray-500 leading-relaxed">
+    <div className="booking-step gender-step">
+      <p className="step-intro">
         על מנת שנוכל להראות לך את הטיפולים והמחירים המתאימים, נא לבחור קטגוריה:
       </p>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div className="option-card-grid">
         {/* Male card */}
         {showMale && (
           <button
             type="button"
             onClick={() => onSelectGender("male")}
-            className={`p-6 rounded-2xl border text-right transition-all duration-300 relative group flex items-center gap-4 h-[120px] cursor-pointer ${
-              selectedGender === "male"
-                ? "border-brand-purple bg-brand-purple/5 ring-1 ring-brand-purple"
-                : "border-gray-200 bg-[#f9fafb] hover:bg-white hover:border-brand-purple/35 hover:shadow-xs"
-            }`}
+            className={`category-selection-card ${selectedGender === "male" ? "is-selected" : ""}`}
+            aria-pressed={selectedGender === "male"}
           >
-            <div className={`p-4 rounded-xl transition-colors ${selectedGender === "male" ? "bg-brand-purple text-white" : "bg-gray-100 text-gray-500"}`}>
-              <User className="w-6 h-6 stroke-[2]" />
+            <span className="category-selection-card__media">
+              <img src={malePortrait} alt="" width="720" height="720" loading="lazy" />
+            </span>
+            <div className="category-selection-card__copy">
+              <h3>גברים / ילדים</h3>
+              <p>תספורות קלאסיות ומודרניות, סידור זקן וטיפולי שיער</p>
             </div>
-            <div>
-              <h3 className="font-bold text-gray-900 text-base">גברים / ילדים</h3>
-              <p className="text-xs text-gray-500 mt-0.5">תספורות קלאסיות ומודרניות, סידור זקן וטיפולי שיער</p>
-            </div>
+            <span className="selection-indicator" aria-hidden="true">
+              {selectedGender === "male" && <FontAwesomeIcon icon={faCheck} />}
+            </span>
           </button>
         )}
 
@@ -50,46 +58,43 @@ export default function StepGender({ selectedGender, onSelectGender, onNext, onP
           <button
             type="button"
             onClick={() => onSelectGender("female")}
-            className={`p-6 rounded-2xl border text-right transition-all duration-300 relative group flex items-center gap-4 h-[120px] cursor-pointer ${
-              selectedGender === "female"
-                ? "border-brand-purple bg-brand-purple/5 ring-1 ring-brand-purple"
-                : "border-gray-200 bg-[#f9fafb] hover:bg-white hover:border-brand-purple/35 hover:shadow-xs"
-            }`}
+            className={`category-selection-card ${selectedGender === "female" ? "is-selected" : ""}`}
+            aria-pressed={selectedGender === "female"}
           >
-            <div className={`p-4 rounded-xl transition-colors ${selectedGender === "female" ? "bg-brand-purple text-white" : "bg-gray-100 text-gray-400"}`}>
-              <UserCheck className="w-6 h-6 stroke-[2]" />
+            <span className="category-selection-card__media">
+              <img src={curlyHairPortrait} alt="" width="720" height="720" loading="lazy" />
+            </span>
+            <div className="category-selection-card__copy">
+              <h3>נשים / מתולתלות</h3>
+              <p>עיצוב שיער, תספורות ייעודיות, פן, צבעים וטיפולי שיקום מעמיקים</p>
             </div>
-            <div>
-              <h3 className="font-bold text-gray-900 text-base">נשים / מתולתלות</h3>
-              <p className="text-xs text-gray-500 mt-0.5">עיצוב שיער, תספורות ייעודיות, פן, צבעים וטיפולי שיקום מעמיקים</p>
-            </div>
+            <span className="selection-indicator" aria-hidden="true">
+              {selectedGender === "female" && <FontAwesomeIcon icon={faCheck} />}
+            </span>
           </button>
         )}
       </div>
 
       {/* Navigation triggers */}
-      <div className="pt-4 flex justify-between items-center">
-        <button
+      <div className="step-actions">
+        <Button
           type="button"
           onClick={onPrev}
-          className="px-5 py-3 hover:bg-gray-100 text-gray-650 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all duration-200 cursor-pointer"
+          variant="outline"
+          className="secondary-action"
         >
-          <ChevronRight className="w-4 h-4" />
+          <FontAwesomeIcon icon={faChevronRight} aria-hidden="true" />
           <span>בחזרה לספר</span>
-        </button>
+        </Button>
 
-        <button
+        <Button
           disabled={!selectedGender}
           onClick={onNext}
-          className={`px-6 py-3.5 rounded-xl text-xs font-bold transition-all duration-300 flex items-center gap-1 shadow-md cursor-pointer ${
-            selectedGender
-              ? "bg-brand-purple hover:bg-brand-purple-hover text-white"
-              : "bg-gray-100 text-gray-400 cursor-not-allowed shadow-none"
-          }`}
+          className="primary-action"
         >
-          <ChevronLeft className="w-4 h-4" />
+          <FontAwesomeIcon icon={faChevronLeft} aria-hidden="true" />
           <span>המשך לבחירת שירות</span>
-        </button>
+        </Button>
       </div>
     </div>
   );

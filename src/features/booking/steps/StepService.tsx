@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { Clock3, Sparkles, ChevronRight, ChevronLeft, Check, Scissors, Brush, Wind, HeartPulse } from "lucide-react";
+import straightHairPortrait from "../../../assets/salon-mockups/hair-straight.webp";
+import curlyHairPortrait from "../../../assets/salon-mockups/hair-curly.webp";
+import { getLegacyServicesForStaff } from "../../../services/catalog";
 
 // Types
 export interface ServiceSelection {
@@ -7,6 +10,7 @@ export interface ServiceSelection {
   name: string;
   price: string;
   duration: string;
+  optionIds?: string[];
 }
 
 interface StepServiceProps {
@@ -27,15 +31,11 @@ interface StepServiceProps {
   selectedStylist?: string;
 }
 
-const iconMap: Record<string, any> = {
-  ft1: Scissors,
-  ft2: Brush,
-  ft3: Wind,
-  ft4: HeartPulse,
-};
-
-const getIcon = (id: string) => {
-  return iconMap[id] || Scissors;
+const getIcon = (serviceName: string) => {
+  if (serviceName.includes("צבע") || serviceName.includes("גוונים")) return Brush;
+  if (serviceName.includes("פן")) return Wind;
+  if (serviceName.includes("שיקום") || serviceName.includes("הזנה")) return HeartPulse;
+  return Scissors;
 };
 
 export default function StepService({
@@ -54,46 +54,31 @@ export default function StepService({
   selectedStylist
 }: StepServiceProps) {
 
-  const [maleServices, setMaleServices] = useState<any[]>([
-    { id: "m1", name: "תספורת מבוגר", duration: "30 דק׳", price: "₪100" },
-    { id: "m2", name: "תספורת ילד", duration: "25 דק׳", price: "₪80" },
-  ]);
-
-  const [femaleServiceTypesList, setFemaleServiceTypesList] = useState<any[]>([
-    { id: "ft1", name: "תספורת ועיצוב קצוות", priceBase: 180, durationBase: 50, desc: "חפיפה מפנקת, מסכה טיפולית, תספורת ועיצוב קצוות" },
-    { id: "ft2", name: "צבע או גוונים מעוצבים", priceBase: 250, durationBase: 90, desc: "צביעת שורש, הבזקי אור, בליאג' בהתאמה אישית" },
-    { id: "ft3", name: "פן פרימיום ועיצוב מלא", priceBase: 100, durationBase: 40, desc: "חפיפה איכותית, ייבוש מקצועי ופן חלק או מוברש" },
-    { id: "ft4", name: "טיפול שיקום והזנה עמוקה", priceBase: 220, durationBase: 65, desc: "שיקום סיב השערה באמפולות לחויות וסגירת קצוות" },
-  ]);
+  const [maleServices, setMaleServices] = useState<any[]>([]);
+  const [femaleServiceTypesList, setFemaleServiceTypesList] = useState<any[]>([]);
+  const [servicesLoading, setServicesLoading] = useState(true);
+  const [servicesError, setServicesError] = useState("");
 
   useEffect(() => {
-    const stylistId = selectedStylist || "matan";
-
-    // Check local storage master override first
-    const localOverride = localStorage.getItem('app_master_services');
-    if (localOverride) {
-      try {
-        const parsed = JSON.parse(localOverride);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const first = parsed[0];
-          if (first.priceBase !== undefined || first.durationBase !== undefined) {
-            setFemaleServiceTypesList(parsed);
-          } else {
-            setMaleServices(parsed);
-          }
-        }
-      } catch (e) {
-        console.error("Failed to parse localStorage app_master_services", e);
-      }
+    if (!selectedStylist) {
+      setMaleServices([]);
+      setFemaleServiceTypesList([]);
+      setServicesLoading(false);
+      return;
     }
 
-    fetch(`/api/services?staffId=${stylistId}`)
-      .then((res) => res.json())
+    setServicesLoading(true);
+    setServicesError("");
+    getLegacyServicesForStaff(selectedStylist)
       .then((data) => {
-        if (data.maleServices) setMaleServices(data.maleServices);
-        if (data.femaleServiceTypesList) setFemaleServiceTypesList(data.femaleServiceTypesList);
+        setMaleServices(data.maleServices || []);
+        setFemaleServiceTypesList(data.femaleServiceTypesList || []);
       })
-      .catch((err) => console.error("Error fetching services in wizard:", err));
+      .catch((err) => {
+        console.error("Error fetching services in wizard:", err);
+        setServicesError("לא הצלחנו לטעון את השירותים. אפשר לנסות שוב בעוד רגע.");
+      })
+      .finally(() => setServicesLoading(false));
   }, [selectedStylist]);
 
   // Auto calculate and propagate service details for women when they select all 3 parameters
@@ -101,30 +86,38 @@ export default function StepService({
     if (gender === "female" && femaleServiceType && femaleHairType && femaleHairLength) {
       const selectedTypeObj = femaleServiceTypesList.find((f) => f.id === femaleServiceType);
       if (selectedTypeObj) {
-        let finalPrice = selectedTypeObj.priceBase;
-        let finalDuration = selectedTypeObj.durationBase;
-
-        // Custom weight changes based on length
-        if (femaleHairLength === "medium") {
-          finalPrice += 30;
-          finalDuration += 15;
-        } else if (femaleHairLength === "long") {
-          finalPrice += 60;
-          finalDuration += 30;
-        }
-
         const hairTypeLabel = femaleHairType === "straight" ? "חלק" : "מתולתל";
         const hairLengthLabel = 
           femaleHairLength === "short" ? "קצר" : 
           femaleHairLength === "medium" ? "עד הכתפיים" : "ארוך";
 
         const generatedName = `${selectedTypeObj.name} (${hairTypeLabel}, שיער ${hairLengthLabel})`;
+        const hairTypeOption = selectedTypeObj.hairTypeOptions?.find(
+          (option: any) => option.slug === femaleHairType,
+        );
+        const hairLengthOption = selectedTypeObj.hairLengthOptions?.find(
+          (option: any) => option.slug === femaleHairLength,
+        );
+        const selectedOptions = [hairTypeOption, hairLengthOption].filter(Boolean);
+        const finalPrice =
+          selectedTypeObj.priceBase +
+          selectedOptions.reduce(
+            (total: number, option: any) => total + option.priceDeltaAgorot / 100,
+            0,
+          );
+        const finalDuration =
+          selectedTypeObj.durationBase +
+          selectedOptions.reduce(
+            (total: number, option: any) => total + option.durationDeltaMinutes,
+            0,
+          );
         
         onSelectService({
           id: selectedTypeObj.id,
           name: generatedName,
           price: `₪${finalPrice}`,
-          duration: `${finalDuration} דק׳`
+          duration: `${finalDuration} דק׳`,
+          optionIds: selectedOptions.map((option: any) => option.id),
         });
       }
     }
@@ -138,15 +131,25 @@ export default function StepService({
   };
 
   return (
-    <div className="space-y-6 text-right">
+    <div className="booking-step service-step">
+      {servicesLoading && (
+        <div className="rounded-2xl border border-gray-200 bg-gray-50 p-5 text-center text-sm text-gray-500">
+          טוען שירותים ומחירים...
+        </div>
+      )}
+      {servicesError && (
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4 text-center text-sm text-rose-700">
+          {servicesError}
+        </div>
+      )}
       
       {/* 1. MALE SERVICE CHOICE PANEL */}
       {gender === "male" && (
         <div className="space-y-4">
-          <p className="text-sm text-gray-500">
+          <p className="step-intro">
             נא לבחור שירות תספורת מתאים אצל המאסטר <strong>{selectedStylistName}</strong>:
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="service-card-grid grid grid-cols-1 sm:grid-cols-2 gap-4">
             {maleServices.map((srv) => {
               const isSelected = selectedServiceId === srv.id;
               return (
@@ -154,7 +157,7 @@ export default function StepService({
                   key={srv.id}
                   type="button"
                   onClick={() => onSelectService(srv)}
-                  className={`p-5 rounded-2xl border text-right transition-all duration-300 relative flex flex-col justify-between h-[120px] cursor-pointer group ${
+                  className={`service-card ${isSelected ? "is-selected" : ""} p-5 rounded-2xl border text-right transition-all duration-300 relative flex flex-col justify-between h-[120px] cursor-pointer group ${
                     isSelected
                       ? "border-brand-purple bg-brand-purple/5 ring-1 ring-brand-purple"
                       : "border-gray-200 bg-[#f9fafb] hover:bg-white hover:border-brand-purple/35 hover:shadow-xs"
@@ -187,7 +190,7 @@ export default function StepService({
       {/* 2. FEMALE SERVICE COMPLEX FORM PANEL */}
       {gender === "female" && (
         <div className="space-y-6">
-          <div className="bg-brand-purple/5 border border-brand-purple/10 rounded-2xl p-4 flex items-center gap-2.5 text-brand-purple font-medium text-xs justify-end">
+          <div className="service-note bg-brand-purple/5 border border-brand-purple/10 rounded-2xl p-4 flex items-center gap-2.5 text-brand-purple font-medium text-xs justify-end">
             <span>לבניית חוויה סלונית מותאמת אישית אצל <strong>{selectedStylistName}</strong></span>
             <Sparkles className="w-4 h-4" />
           </div>
@@ -195,16 +198,16 @@ export default function StepService({
           {/* Section A: Type of Service */}
           <div className="space-y-3">
             <h3 className="text-xs font-extrabold text-gray-750 tracking-wider text-right">א. בחרי את סוג השירות המבוקש:</h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="service-card-grid grid grid-cols-1 sm:grid-cols-2 gap-3">
               {femaleServiceTypesList.map((typeObj) => {
-                const IconComp = getIcon(typeObj.id);
+                const IconComp = getIcon(typeObj.name);
                 const isSelected = femaleServiceType === typeObj.id;
                 return (
                   <button
                     key={typeObj.id}
                     type="button"
                     onClick={() => onSelectFemaleServiceType(typeObj.id)}
-                    className={`p-4 rounded-xl border text-right transition-all duration-200 flex flex-col justify-between h-[110px] cursor-pointer group ${
+                    className={`service-card service-card--detailed ${isSelected ? "is-selected" : ""} p-4 rounded-xl border text-right transition-all duration-200 flex flex-col justify-between h-[110px] cursor-pointer group ${
                       isSelected
                         ? "border-brand-purple bg-brand-purple/5 ring-1 ring-brand-purple"
                         : "border-gray-200 bg-[#f9fafb] hover:bg-white hover:border-brand-purple/20"
@@ -230,29 +233,35 @@ export default function StepService({
           {/* Section B: Hair Type */}
           <div className="space-y-3 pt-2">
             <h3 className="text-xs font-extrabold text-gray-755 tracking-wider text-right">ב. מהו סוג השיער הנוכחי שלך שנטפל בו?</h3>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="service-pill-grid">
               <button
                 type="button"
                 onClick={() => onSelectFemaleHairType("straight")}
-                className={`py-3.5 px-4 rounded-xl border text-right font-bold text-xs transition-all duration-250 cursor-pointer flex flex-row items-center gap-2 justify-start ${
+                className={`service-pill ${
                   femaleHairType === "straight"
-                    ? "bg-brand-purple text-white border-brand-purple shadow-sm"
-                    : "bg-[#f9fafb] border-gray-200 text-gray-650 hover:bg-white hover:border-brand-purple/30"
+                    ? "is-selected"
+                    : ""
                 }`}
+                aria-pressed={femaleHairType === "straight"}
               >
-                <span>💇‍♀️ שיער חלק / גלי</span>
+                <img className="service-pill__image" src={straightHairPortrait} alt="" width="720" height="720" loading="lazy" />
+                <Wind aria-hidden="true" />
+                <span>שיער חלק / גלי</span>
               </button>
 
               <button
                 type="button"
                 onClick={() => onSelectFemaleHairType("curly")}
-                className={`py-3.5 px-4 rounded-xl border text-right font-bold text-xs transition-all duration-250 cursor-pointer flex flex-row items-center gap-2 justify-start ${
+                className={`service-pill ${
                   femaleHairType === "curly"
-                    ? "bg-brand-purple text-white border-brand-purple shadow-sm"
-                    : "bg-[#f9fafb] border-gray-200 text-gray-650 hover:bg-white hover:border-brand-purple/30"
+                    ? "is-selected"
+                    : ""
                 }`}
+                aria-pressed={femaleHairType === "curly"}
               >
-                <span>🌀 שיער מתולתל / אפרו</span>
+                <img className="service-pill__image" src={curlyHairPortrait} alt="" width="720" height="720" loading="lazy" />
+                <HeartPulse aria-hidden="true" />
+                <span>שיער מתולתל / אפרו</span>
               </button>
             </div>
           </div>
@@ -260,7 +269,7 @@ export default function StepService({
           {/* Section C: Hair Length */}
           <div className="space-y-3 pt-2">
             <h3 className="text-xs font-extrabold text-gray-755 tracking-wider text-right">ג. מהו אורך השיער הנוכחי שלך?</h3>
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="hair-length-grid grid grid-cols-3 gap-2.5">
               {[
                 { id: "short", label: "קצר (מעל הכתף)" },
                 { id: "medium", label: "עד הכתפיים (+₪30)" },
@@ -269,16 +278,8 @@ export default function StepService({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => {
-                    onSelectFemaleHairLength(item.id as "short" | "medium" | "long");
-                    if (femaleServiceType && femaleHairType) {
-                      // Fast-forward to the scheduler (Step 4) after a short visual delay to let them see the summary
-                      setTimeout(() => {
-                        onNext();
-                      }, 450);
-                    }
-                  }}
-                  className={`py-4 px-3 rounded-xl border text-right font-semibold text-[11px] transition-all duration-250 cursor-pointer flex flex-row items-center justify-start ${
+                  onClick={() => onSelectFemaleHairLength(item.id as "short" | "medium" | "long")}
+                  className={`hair-length-option ${femaleHairLength === item.id ? "is-selected" : ""} py-4 px-3 rounded-xl border text-right font-semibold text-[11px] transition-all duration-250 cursor-pointer flex flex-row items-center justify-start ${
                     femaleHairLength === item.id
                       ? "bg-brand-purple text-white border-brand-purple shadow-sm"
                       : "bg-[#f9fafb] border-gray-200 text-gray-650 hover:bg-white hover:border-brand-purple/30"
@@ -292,7 +293,7 @@ export default function StepService({
 
           {/* Real-time Dynamic Offer summary for women */}
           {canContinue() && (
-            <div className="bg-emerald-50/50 border border-emerald-100 p-4 rounded-2xl flex flex-col sm:flex-row justify-between items-center gap-3">
+            <div className="custom-service-summary bg-emerald-50/50 border border-emerald-100 p-4 rounded-2xl flex flex-col sm:flex-row justify-between items-center gap-3">
               <div className="text-right">
                 <span className="text-[10px] text-emerald-700 font-extrabold block uppercase tracking-wider">הצעה מותאמת אישית מתוזמנת:</span>
                 <span className="font-bold text-gray-900 text-xs sm:text-sm">
@@ -319,11 +320,11 @@ export default function StepService({
       )}
 
       {/* Navigation triggers */}
-      <div className="pt-4 flex justify-between items-center">
+      <div className="step-actions">
         <button
           type="button"
           onClick={onPrev}
-          className="px-5 py-3 hover:bg-gray-100 text-gray-650 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all duration-200 cursor-pointer"
+          className="secondary-action"
         >
           <ChevronRight className="w-4 h-4" />
           <span>בחזרה למגדר</span>
@@ -332,11 +333,7 @@ export default function StepService({
         <button
           disabled={!canContinue()}
           onClick={onNext}
-          className={`px-6 py-3.5 rounded-xl text-xs font-bold transition-all duration-300 flex items-center gap-1 shadow-md cursor-pointer ${
-            canContinue()
-              ? "bg-brand-purple hover:bg-brand-purple-hover text-white"
-              : "bg-gray-100 text-gray-400 cursor-not-allowed shadow-none"
-          }`}
+          className="primary-action"
         >
           <span>המשך לבחירת תאריך</span>
           <ChevronLeft className="w-4 h-4" />

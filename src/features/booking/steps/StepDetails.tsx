@@ -36,17 +36,20 @@ export default function StepDetails({
   selectedTime,
   isWaitlisted
 }: StepDetailsProps) {
+  const whatsAppNotificationsEnabled =
+    import.meta.env.VITE_ENABLE_WHATSAPP_NOTIFICATIONS === "true";
+
   return (
-    <div className="space-y-6 text-right">
-      <p className="text-sm text-gray-500">
-        הגעת לשלב האחרון! נא להזין את פרטי הקשר הבאים כדי שנאשר את התור ב-WhatsApp:
+    <div className="booking-step details-step">
+      <p className="step-intro">
+        הגעת לשלב האחרון! נא להזין את פרטי הקשר כדי לשמור את התור במערכת:
       </p>
 
       {/* Appointment Summary Review Box */}
-      <div className="bg-[#FAF9F6] border border-brand-purple/15 rounded-2xl p-5 space-y-4">
-        <div className="flex flex-row items-center gap-2 pb-3 border-b border-gray-200/60">
-          <CalendarCheck2 className="w-5 h-5 text-brand-purple" />
-          <span className="font-bold text-xs text-gray-800 uppercase tracking-wide">סיכום התור המבוקש שלך</span>
+      <div className="booking-summary-card">
+        <div className="booking-summary-card__title">
+          <CalendarCheck2 aria-hidden="true" />
+          <span>סיכום התור המבוקש שלך</span>
         </div>
         
         <div className="grid grid-cols-2 gap-4 text-xs">
@@ -65,49 +68,55 @@ export default function StepDetails({
           <div className="space-y-1">
             <span className="text-gray-400 block text-[10px]">שעה מבוקשת:</span>
             <span className="font-bold text-brand-purple flex items-center gap-1 justify-end">
-              {isWaitlisted && <span className="text-[9px] bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded leading-none">המתנה</span>}
               <span>{selectedTime}</span>
             </span>
           </div>
         </div>
       </div>
 
-      <form onSubmit={onSubmit} className="space-y-4">
+      <form onSubmit={onSubmit} className="booking-details-form">
         <div className="space-y-1.5">
-          <label className="text-xs font-bold text-gray-750 block mr-1">
+          <label htmlFor="customer-full-name" className="field-label">
             שם מלא של הלקוח/ה
           </label>
           <input
+            id="customer-full-name"
             type="text"
             required
             placeholder="ישראל ישראלי"
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
-            className="w-full px-4 py-3.5 bg-[#f9fafb] border border-[#e5e7eb] focus:border-brand-purple focus:bg-white rounded-xl text-sm outline-none transition-all duration-200 text-right font-medium"
+            className="form-input"
+            autoComplete="name"
           />
         </div>
 
         <div className="space-y-1.5">
-          <label className="text-xs font-bold text-gray-750 block mr-1 flex items-center gap-1.5 justify-end">
+          <label htmlFor="customer-phone" className="field-label">
             <span>מספר טלפון לווטסאפ:</span>
-            <Phone className="w-4 h-4 text-brand-purple" />
+            <Phone aria-hidden="true" />
           </label>
           <input
+            id="customer-phone"
             type="tel"
             required
             placeholder="052-1234567"
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
-            className="w-full px-4 py-3.5 bg-[#f9fafb] border border-[#e5e7eb] focus:border-brand-purple focus:bg-white rounded-xl text-sm outline-none transition-all duration-200 text-right font-medium"
+            className="form-input"
+            inputMode="tel"
+            autoComplete="tel"
           />
           <p className="text-[10px] text-gray-400 mr-1 font-light">
-            * בסיום הלחיצה יישלח אישור אוטומטי מיידי למספר זה.
+            {whatsAppNotificationsEnabled
+              ? "* בסיום הלחיצה יישלח אישור אוטומטי מיידי למספר זה."
+              : "* המספר ישמש את המספרה ליצירת קשר בנוגע לתור."}
           </p>
         </div>
 
         {/* Error Notification Block */}
         {bookingStatus === "error" && (
-          <div className="p-4 bg-rose-50 border border-rose-100 rounded-xl flex flex-row items-start gap-3 text-rose-800 text-xs text-right">
+          <div className="form-error" role="alert">
             <AlertCircle className="w-5 h-5 shrink-0 text-rose-500 mt-0.5" />
             <div className="text-right">
               <p className="font-bold">שגיאה בתהליך אישור התור</p>
@@ -117,12 +126,12 @@ export default function StepDetails({
         )}
 
         {/* Action Controls */}
-        <div className="pt-4 flex justify-between items-center">
+        <div className="step-actions">
           <button
             type="button"
             onClick={onPrev}
             disabled={loading}
-            className="px-5 py-3 hover:bg-gray-100 text-gray-600 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all duration-200 disabled:opacity-50 cursor-pointer"
+            className="secondary-action"
           >
             <ChevronRight className="w-3.5 h-3.5" />
             <span>תאריך ושעה</span>
@@ -131,21 +140,21 @@ export default function StepDetails({
           <button
             type="submit"
             disabled={loading}
-            className={`px-6 py-4 rounded-xl text-xs font-bold transition-all duration-300 flex items-center gap-1.5 shadow-md cursor-pointer ${
-              loading 
-                ? "bg-gray-200 text-gray-400 cursor-not-allowed shadow-none" 
-                : "bg-brand-purple hover:bg-brand-purple-hover text-white"
-            }`}
+            className="primary-action"
           >
             {loading ? (
               <>
                 <div className="w-4 h-4 border-2 border-brand-purple border-t-transparent rounded-full animate-spin" />
-                <span>שולח הודעה ומאשר...</span>
+                <span>
+                  {whatsAppNotificationsEnabled
+                    ? "שולח הודעה ומאשר..."
+                    : "שומר ומאשר..."}
+                </span>
               </>
             ) : (
               <>
                 <Send className="w-4 h-4" />
-                <span>אשר תור ושלח WhatsApp</span>
+                <span>אשר ושמור את התור</span>
               </>
             )}
           </button>

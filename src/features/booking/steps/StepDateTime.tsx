@@ -1,9 +1,14 @@
 import React, { useState, useEffect } from "react";
-import { Calendar as CalendarIcon, Clock, AlertCircle, ChevronRight, ChevronLeft } from "lucide-react";
+import { Calendar as CalendarIcon, Clock, ChevronRight, ChevronLeft, UserRound } from "lucide-react";
+import { getAvailableSlots } from "../../../services/appointments";
+import { MASTER_TOR_BRANCH_ID } from "../../../lib/constants";
+import { getJerusalemDateInputValue } from "../../../lib/datetime";
 
 export interface TimeSlot {
   time: string;
   available: boolean;
+  startsAt?: string;
+  endsAt?: string;
 }
 
 interface StepDateTimeProps {
@@ -18,7 +23,8 @@ interface StepDateTimeProps {
   currentServiceName: string;
   currentServicePrice: string;
   selectedStylistId: string;
-  serviceDuration: number;
+  selectedServiceId: string;
+  selectedOptionIds: string[];
   stylistsList?: any[];
   onSelectStylist?: (id: string) => void;
 }
@@ -35,38 +41,19 @@ export default function StepDateTime({
   currentServiceName,
   currentServicePrice,
   selectedStylistId,
-  serviceDuration,
+  selectedServiceId,
+  selectedOptionIds,
   stylistsList,
   onSelectStylist
 }: StepDateTimeProps) {
   const [timeslots, setTimeslots] = useState<TimeSlot[]>([]);
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [slotsError, setSlotsError] = useState("");
-  const [showWaitlistDialog, setShowWaitlistDialog] = useState(false);
-  const [pendingSelection, setPendingSelection] = useState("");
-
-  const checkIfStylistSupportsService = (stylist: any, srvName: string) => {
-    if (!srvName) return false;
-    if (stylist.id === "matan" || stylist.id === "naor") {
-      return true;
-    }
-    const services = stylist.services || {};
-    const maleList = services.maleServices || [];
-    const femaleList = services.femaleServiceTypesList || [];
-    const combinedList = services.combinedServices || [];
-    
-    const cleanName = (name: string) => name.toLowerCase().replace(/\s+/g, "").split("(")[0];
-    const targetClean = cleanName(srvName);
-    
-    const hasMale = maleList.some((s: any) => cleanName(s.name) === targetClean || targetClean.includes(cleanName(s.name)) || cleanName(s.name).includes(targetClean));
-    const hasFemale = femaleList.some((s: any) => cleanName(s.name) === targetClean || targetClean.includes(cleanName(s.name)) || cleanName(s.name).includes(targetClean));
-    const hasCombined = combinedList.some((s: any) => cleanName(s.name) === targetClean || targetClean.includes(cleanName(s.name)) || cleanName(s.name).includes(targetClean));
-    
-    return hasMale || hasFemale || hasCombined;
-  };
+  const checkIfStylistSupportsService = (stylist: any) =>
+    Array.isArray(stylist.serviceIds) && stylist.serviceIds.includes(selectedServiceId);
 
   useEffect(() => {
-    if (!date || !selectedStylistId) {
+    if (!date || !selectedStylistId || !selectedServiceId) {
       setTimeslots([]);
       return;
     }
@@ -75,12 +62,14 @@ export default function StepDateTime({
       setLoadingSlots(true);
       setSlotsError("");
       try {
-        const response = await fetch(`/api/availability?staffId=${selectedStylistId}&date=${date}&duration=${serviceDuration}`);
-        if (!response.ok) {
-          throw new Error("נכשל באחזור חלונות זמן תור");
-        }
-        const data = await response.json();
-        setTimeslots(data.slots || []);
+        const data = await getAvailableSlots({
+          branchId: MASTER_TOR_BRANCH_ID,
+          staffId: selectedStylistId,
+          serviceId: selectedServiceId,
+          optionIds: selectedOptionIds,
+          localDate: date,
+        });
+        setTimeslots(data);
       } catch (err: any) {
         console.error("Error fetching slots:", err);
         setSlotsError("אירעה שגיאה בטעינת השעות הפנויות. אנא נסה שנית.");
@@ -90,38 +79,52 @@ export default function StepDateTime({
     };
 
     fetchSlots();
-  }, [date, selectedStylistId, serviceDuration]);
+  }, [date, selectedStylistId, selectedServiceId, selectedOptionIds.join(",")]);
 
   const handleTimeClick = (slot: TimeSlot) => {
-    if (!slot.available) {
-      setPendingSelection(slot.time);
-      setShowWaitlistDialog(true);
-    } else {
+    if (slot.available) {
       onSelectTime(slot.time, false);
-      setShowWaitlistDialog(false);
     }
   };
 
-  const acceptWaitlist = () => {
-    onSelectTime(pendingSelection, true);
-    setShowWaitlistDialog(false);
+  const formatIsraeliDate = (value: string, includeYear = true) => {
+    const [year, month, day] = value.split("-");
+    if (!year || !month || !day) return value;
+    return includeYear ? `${day}/${month}/${year}` : `${day}/${month}`;
   };
 
-  const declineWaitlist = () => {
-    setPendingSelection("");
-    setShowWaitlistDialog(false);
-  };
+  const dateOptions = Array.from({ length: 7 }, (_, index) => {
+    const optionDate = new Date();
+    optionDate.setHours(12, 0, 0, 0);
+    optionDate.setDate(optionDate.getDate() + index);
+    const value = getJerusalemDateInputValue(optionDate.toISOString());
+
+    return {
+      value,
+      day: optionDate.toLocaleDateString("he-IL", { weekday: "short" }),
+      date: formatIsraeliDate(value, false),
+    };
+  });
 
   return (
-    <div className="space-y-6 text-right" dir="rtl">
-      <p className="text-sm text-gray-500">
+    <div className="booking-step datetime-step" dir="rtl">
+      <p className="step-intro">
         נא לבחור את היום והשעה הרצויים לטיפול שלך:
       </p>
 
       {/* Booking Summary Strip */}
-      <div className="bg-[#f9fafb] p-3.5 rounded-xl border border-gray-100 text-xs flex justify-between text-gray-650">
-        <span>ספר: <strong className="text-gray-800">{currentStylistName}</strong></span>
-        <span>טיפול: <strong className="text-gray-800">{currentServiceName} ({currentServicePrice})</strong></span>
+      <div className="appointment-context">
+        <span className="appointment-context__icon" aria-hidden="true">
+          <CalendarIcon />
+        </span>
+        <div>
+          <small>ספר</small>
+          <strong>{currentStylistName}</strong>
+        </div>
+        <div>
+          <small>טיפול</small>
+          <strong>{currentServiceName} ({currentServicePrice})</strong>
+        </div>
       </div>
 
       {/* Dynamic Stylist Discovery Selection Grid */}
@@ -130,9 +133,9 @@ export default function StepDateTime({
           <label className="text-xs font-bold text-gray-700 block mr-1">
             ספרים זמינים לטיפול זה:
           </label>
-          <div className="flex flex-row flex-wrap gap-2 justify-start">
+          <div className="available-staff-list">
             {stylistsList.map((st) => {
-              const supports = checkIfStylistSupportsService(st, currentServiceName);
+              const supports = checkIfStylistSupportsService(st);
               if (!supports) return null;
               
               const isSelected = selectedStylistId === st.id;
@@ -141,13 +144,11 @@ export default function StepDateTime({
                   key={st.id}
                   type="button"
                   onClick={() => onSelectStylist?.(st.id)}
-                  className={`px-3.5 py-2 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
-                    isSelected
-                      ? "bg-brand-purple border-brand-purple text-white shadow-xs"
-                      : "bg-white border-gray-200 text-gray-700 hover:border-brand-purple/35"
-                  }`}
+                  className={isSelected ? "is-selected" : ""}
+                  aria-pressed={isSelected}
                 >
-                  💇‍♂️ {st.name}
+                  <UserRound aria-hidden="true" />
+                  <span>{st.name}</span>
                 </button>
               );
             })}
@@ -156,28 +157,54 @@ export default function StepDateTime({
       )}
 
       {/* Date Field */}
-      <div className="space-y-2.5">
-        <label className="text-xs font-bold text-gray-755 block mr-1 flex items-center gap-1.5 justify-end">
+      <div className="date-picker-section">
+        <label className="field-label" htmlFor="booking-date">
           <span>בחרו יום מבוקש:</span>
-          <CalendarIcon className="w-4 h-4 text-brand-purple" />
+          <CalendarIcon aria-hidden="true" />
         </label>
-        <input
-          type="date"
-          required
-          min={new Date().toISOString().split("T")[0]}
-          value={date}
-          onChange={(e) => onChangeDate(e.target.value)}
-          className="w-full px-4 py-3 bg-[#f9fafb] border border-gray-200 focus:border-brand-purple focus:bg-white rounded-xl text-sm outline-none transition-all duration-200 text-right font-medium"
-        />
+        <div className="date-strip" role="group" aria-label="בחירת יום מבוקש">
+          {dateOptions.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              onClick={() => onChangeDate(option.value)}
+              className={date === option.value ? "is-selected" : ""}
+              aria-pressed={date === option.value}
+            >
+              <small>{option.day}</small>
+              <strong>{option.date}</strong>
+            </button>
+          ))}
+        </div>
+        <div className="date-input-shell">
+          <span aria-hidden="true">
+            {date ? formatIsraeliDate(date) : "DD/MM/YYYY"}
+          </span>
+          <CalendarIcon aria-hidden="true" />
+          <input
+            id="booking-date"
+            type="date"
+            required
+            min={getJerusalemDateInputValue(new Date().toISOString())}
+            value={date}
+            onChange={(e) => onChangeDate(e.target.value)}
+            className="date-input date-input--native-overlay"
+          />
+        </div>
       </div>
 
       {/* Time Slots Area */}
       {date && (
-        <div className="space-y-3">
-          <label className="text-xs font-bold text-gray-755 block mr-1 flex items-center gap-1.5 justify-end">
+        <div className="timeslot-section">
+          <div className="field-label">
             <span>בחרו שעה פנויה:</span>
-            <Clock className="w-4 h-4 text-brand-purple" />
-          </label>
+            <Clock aria-hidden="true" />
+          </div>
+
+          <div className="timeslot-legend" aria-label="מקרא זמינות">
+            <span><i className="is-available" aria-hidden="true" />פנוי להזמנה</span>
+            <span><i className="is-selected" aria-hidden="true" />הבחירה שלך</span>
+          </div>
 
           {loadingSlots ? (
             <div className="flex flex-col items-center justify-center py-6 gap-2 text-gray-400">
@@ -193,7 +220,7 @@ export default function StepDateTime({
               אין שעות פעילות או תורים זמינים ליום זה.
             </div>
           ) : (
-            <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5">
+            <div className="timeslot-grid">
               {timeslots.map((slot) => {
                 const isSelected = selectedTime === slot.time;
                 return (
@@ -201,18 +228,14 @@ export default function StepDateTime({
                     key={slot.time}
                     onClick={() => handleTimeClick(slot)}
                     type="button"
-                    className={`py-3.5 px-2 rounded-xl text-xs font-semibold text-center transition-all duration-300 flex flex-col items-center justify-center gap-1 cursor-pointer ${
-                      isSelected
-                        ? "bg-brand-purple text-white shadow-md font-bold scale-[1.03]"
-                        : slot.available
-                          ? "bg-emerald-50/45 border border-emerald-100 text-emerald-800 hover:bg-emerald-50"
-                          : "bg-rose-50/40 border border-rose-100 text-rose-800 hover:bg-rose-100"
-                    }`}
+                    className={`${isSelected ? "is-selected" : ""} is-available`}
+                    aria-pressed={isSelected}
+                    aria-label={`${slot.time}, פנוי להזמנה`}
                   >
-                    <span className="text-sm font-bold font-mono">{slot.time}</span>
-                    <span className="text-[9px] font-normal leading-none opacity-85 font-sans">
-                      {slot.available ? "פנוי" : "המתנה ⏳"}
-                    </span>
+                    <span>{slot.time}</span>
+                    <small>
+                      פנוי
+                    </small>
                   </button>
                 );
               })}
@@ -221,50 +244,19 @@ export default function StepDateTime({
         </div>
       )}
 
-      {/* Simulated Waitlist Modal */}
-      {showWaitlistDialog && (
-        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 space-y-4 animate-fade-in text-right">
-          <div className="flex flex-row items-start gap-4">
-            <AlertCircle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <h4 className="text-sm font-bold text-amber-900">השעה {pendingSelection} כבר תפוסה במערכת</h4>
-              <p className="text-xs text-amber-800 leading-relaxed">
-                האם תרצו להיכנס לרשימת המתנה חכמה עבור שעה זו? במקרה של ביטול (שקורה לעיתים קרובות), תקבלו הודעת WhatsApp מיידית להזמנת השירות.
-              </p>
-            </div>
-          </div>
-          <div className="flex gap-2 justify-end">
-            <button
-              type="button"
-              onClick={acceptWaitlist}
-              className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-bold transition-colors cursor-pointer"
-            >
-              כן, היכנס לרשימת המתנה
-            </button>
-            <button
-              type="button"
-              onClick={declineWaitlist}
-              className="px-4 py-2 hover:bg-amber-100 text-amber-850 rounded-lg text-xs font-medium transition-colors cursor-pointer"
-            >
-              ביטול
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* Selection Notification Indicator */}
       {selectedTime && (
-        <div className="p-3 bg-brand-purple/5 border border-[#e5e7eb] rounded-xl text-xs text-brand-purple text-right font-bold">
-          שעה שנבחרה: {selectedTime} {isWaitlisted && "(ברשימת המתנה)"}
+        <div className="selected-time-notice p-3 bg-brand-purple/5 border border-[#e5e7eb] rounded-xl text-xs text-brand-purple text-right font-bold">
+          הבחירה שלך: {formatIsraeliDate(date)} בשעה {selectedTime}
         </div>
       )}
 
       {/* Navigation triggers */}
-      <div className="pt-4 flex justify-between items-center">
+      <div className="step-actions">
         <button
           type="button"
           onClick={onPrev}
-          className="px-5 py-3 hover:bg-gray-100 text-gray-650 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-all duration-200 cursor-pointer"
+          className="secondary-action"
         >
           <ChevronRight className="w-4 h-4" />
           <span>בחזרה לשירותים</span>
@@ -273,11 +265,7 @@ export default function StepDateTime({
         <button
           disabled={!selectedTime || !date}
           onClick={onNext}
-          className={`px-6 py-3.5 rounded-xl text-xs font-bold transition-all duration-300 flex items-center gap-1 shadow-md cursor-pointer ${
-            selectedTime && date
-              ? "bg-brand-purple hover:bg-brand-purple-hover text-white" 
-              : "bg-gray-100 text-gray-400 cursor-not-allowed shadow-none"
-          }`}
+          className="primary-action"
         >
           <ChevronLeft className="w-4 h-4" />
           <span>המשך להזנת פרטים</span>

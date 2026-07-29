@@ -1,12 +1,40 @@
 import React, { useState, useEffect } from "react";
 import BookingWizard from "../../features/booking/BookingWizard";
-import { 
+import {
   TrendingUp, Users, Calendar as CalendarIcon, Scissors, 
   Settings, Award, Sparkles, Check, Play, UserX, Crown, 
   Trash2, Send, Clock, Phone, Mail, AlertTriangle, HelpCircle,
-  TrendingDown, CheckCircle2, ChevronLeft, ChevronRight, BarChart3,
-  RefreshCw, UserPlus, Shield, Menu, X, SlidersHorizontal, Eye
+  TrendingDown, ChevronLeft, ChevronRight, BarChart3,
+  RefreshCw, UserPlus, Shield, Menu, X, SlidersHorizontal, Eye, CalendarClock
 } from "lucide-react";
+import {
+  deactivateStaff,
+  deleteStaffBlock,
+  getAdminDashboardData,
+  inviteStaff,
+  removeServiceFromStaff,
+  saveService,
+  saveStaffHours,
+  createStaffBlock,
+  toggleCustomerVip,
+  updateStaff,
+} from "../../services/admin";
+import {
+  cancelAppointment,
+  createAdminAppointment,
+  rescheduleAppointment,
+  setAppointmentStatus,
+  appointmentStartFromLocal,
+} from "../../services/appointments";
+import {
+  getBookingCatalog,
+  getLegacyServicesForStaff,
+} from "../../services/catalog";
+import {
+  MASTER_TOR_BRANCH_ID,
+  MASTER_TOR_BUSINESS_ID,
+} from "../../lib/constants";
+import { getPublicErrorMessage } from "../../services/errors";
 
 export interface Customer {
   id: string;
@@ -42,8 +70,8 @@ export interface Appointment {
 export interface Staff {
   id: string;
   name: string;
-  role: "admin" | "staff";
-  accessCode: string;
+  role: "admin" | "staff" | "SUPER_ADMIN";
+  accessCode?: string;
 }
 
 interface Kpis {
@@ -56,12 +84,27 @@ interface Kpis {
 interface DashboardProps {
   userEmail?: string;
   userRole?: string;
+  staffId?: string;
+  displayName?: string;
 }
 
-export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) {
+const getDefaultServiceOptionIds = (service: any): string[] => {
+  const firstOptionByGroup = new Map<string, string>();
+  for (const option of service?.options || []) {
+    if (!firstOptionByGroup.has(option.groupSlug)) {
+      firstOptionByGroup.set(option.groupSlug, option.id);
+    }
+  }
+  return [...firstOptionByGroup.values()];
+};
+
+export default function Dashboard({
+  userEmail,
+  userRole,
+  staffId: authenticatedStaffId,
+  displayName,
+}: DashboardProps = {}) {
   const [authorizedUser, setAuthorizedUser] = useState<Staff | null>(null);
-  const [passcode, setPasscode] = useState("");
-  const [passcodeError, setPasscodeError] = useState("");
   const [isEditModeActive, setIsEditModeActive] = useState(false);
 
   const [activeTab, setActiveTab] = useState<"overview" | "calendar" | "customers" | "services" | "staff" | "reports" | "settings">("overview");
@@ -85,8 +128,17 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
   // Sidebar controls
-  const [isSidebarOpen, setIsSidebarOpen] = useState(true);
+  const [isSidebarOpen, setIsSidebarOpen] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 1024,
+  );
   const [weekOffset, setWeekOffset] = useState(0);
+
+  const handleAdminNavigation = (tab: typeof activeTab) => {
+    setActiveTab(tab);
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      setIsSidebarOpen(false);
+    }
+  };
 
   const getWeekDays = () => {
     const today = new Date();
@@ -137,8 +189,9 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
   const [newAppForm, setNewAppForm] = useState({
     fullName: "",
     phone: "",
-    staffId: "matan",
-    serviceId: "m1",
+    staffId: "33333333-3333-4333-8333-333333333333",
+    serviceId: "60000000-0000-4000-8000-000000000001",
+    optionIds: [] as string[],
     serviceName: "תספורת מבוגר",
     price: 100,
     duration: 30,
@@ -148,12 +201,21 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
   });
   const [formError, setFormError] = useState("");
   const [formSuccess, setFormSuccess] = useState("");
+  const [manualServices, setManualServices] = useState<any[]>([]);
+  const [rescheduleTarget, setRescheduleTarget] = useState<Appointment | null>(null);
+  const [rescheduleForm, setRescheduleForm] = useState({ date: "", time: "" });
+  const [rescheduleError, setRescheduleError] = useState("");
+  const [rescheduleSaving, setRescheduleSaving] = useState(false);
 
   // Staff Filter
   const [selectedStaffFilter, setSelectedStaffFilter] = useState<string>("all");
 
   // New User creation form inside System Settings (Owner exclusive)
-  const [newUserForm, setNewUserForm] = useState({ name: "", role: "staff" as "admin" | "staff", accessCode: "" });
+  const [newUserForm, setNewUserForm] = useState({
+    name: "",
+    email: "",
+    role: "staff" as "admin" | "staff",
+  });
   const [userFormError, setUserFormError] = useState("");
   const [userFormSuccess, setUserFormSuccess] = useState("");
   const [userFormLoading, setUserFormLoading] = useState(false);
@@ -173,14 +235,54 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
   });
 
   // Stylist service catalog view scoping states
-  const [selectedServicesStaffId, setSelectedServicesStaffId] = useState<string>("matan");
+  const [selectedServicesStaffId, setSelectedServicesStaffId] = useState<string>("");
   const [serviceCategories, setServiceCategories] = useState({ male: true, female: true, combined: true });
 
   // Staff editing states (for SUPER_ADMIN)
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
-  const [editingStaffForm, setEditingStaffForm] = useState({ name: "", role: "staff", accessCode: "" });
+  const [editingStaffForm, setEditingStaffForm] = useState({ name: "", role: "staff" });
   const [staffError, setStaffError] = useState("");
   const [staffSuccess, setStaffSuccess] = useState("");
+
+  useEffect(() => {
+    if (!newAppForm.staffId) {
+      setManualServices([]);
+      return;
+    }
+
+    getBookingCatalog()
+      .then((catalog) => {
+        const allowedIds = new Set(catalog.staffServiceIds[newAppForm.staffId] || []);
+        const available = catalog.services.filter((service) => allowedIds.has(service.id));
+        setManualServices(available);
+        setNewAppForm((current) => {
+          const selected =
+            available.find((service) => service.id === current.serviceId) || available[0];
+          if (!selected) {
+            return {
+              ...current,
+              serviceId: "",
+              optionIds: [],
+              serviceName: "",
+              price: 0,
+              duration: 0,
+            };
+          }
+          return {
+            ...current,
+            serviceId: selected.id,
+            optionIds: getDefaultServiceOptionIds(selected),
+            serviceName: selected.name,
+            price: selected.priceAgorot / 100,
+            duration: selected.durationMinutes,
+          };
+        });
+      })
+      .catch((err) => {
+        setManualServices([]);
+        setFormError(getPublicErrorMessage(err, "לא הצלחנו לטעון שירותים לעובד."));
+      });
+  }, [newAppForm.staffId]);
 
   // Custom confirmation modal state
   const [confirmModal, setConfirmModal] = useState<{
@@ -212,7 +314,6 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
     setEditingStaffForm({
       name: member.name,
       role: member.role || "staff",
-      accessCode: member.accessCode
     });
     setStaffError("");
     setStaffSuccess("");
@@ -225,120 +326,33 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
   };
 
   const handleSaveStaffUpdate = async (id: string) => {
-    if (!editingStaffForm.name || !editingStaffForm.accessCode) {
-      setStaffError("נא למלא את כל שדות החובה.");
-      return;
-    }
-
-    const currentUser = authorizedUser;
-    if (currentUser?.role === 'SUPER_ADMIN') {
-      const incomingUpdatedStaffData = staff.map(s => s.id === id ? { ...s, ...editingStaffForm } : s);
-      // Absolute Master Save Override
-      if (currentUser?.role === 'SUPER_ADMIN' && isEditModeActive) {
-        // Completely bypass regular staff/stylist encapsulation filters
-        // Direct write/overwrite to the absolute Master Root Database Array state
-        setMasterServicesData(maleServices);
-        setMasterStaffData(incomingUpdatedStaffData);
-        // Force immediate local storage persistence sync if applicable
-        localStorage.setItem('app_master_services', JSON.stringify(maleServices));
-      } else if (currentUser?.role === 'SUPER_ADMIN') {
-        // Overwrite the root database state array completely and force real-time broadcast to all views
-        setMasterServicesArray(maleServices); // Keep services as is
-        setMasterStaffArray(incomingUpdatedStaffData);
-      }
-
-      try {
-        await fetch("/api/admin/staff/update", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            id,
-            ...editingStaffForm,
-            isSuperAdmin: true
-          })
-        });
-        setStaffSuccess("פרטי העובד עודכנו בהצלחה!");
-        setEditingStaffId(null);
-        setTimeout(() => setStaffSuccess(""), 3000);
-      } catch (err) {
-        console.error("Error committing SUPER_ADMIN staff update:", err);
-      }
+    if (!editingStaffForm.name.trim()) {
+      setStaffError("נא להזין שם עובד.");
       return;
     }
 
     try {
-      const res = await fetch("/api/admin/staff/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id,
-          ...editingStaffForm
-        })
-      });
-      if (res.ok) {
-        setStaffSuccess("פרטי העובד עודכנו בהצלחה!");
-        setEditingStaffId(null);
-        await fetchDashboardData();
-        setTimeout(() => setStaffSuccess(""), 3000);
-      } else {
-        const errData = await res.json();
-        setStaffError(errData.error || "כשל בעדכון פרטי העובד.");
-      }
+      await updateStaff(id, editingStaffForm.name);
+      setStaffSuccess("פרטי העובד עודכנו בהצלחה!");
+      setEditingStaffId(null);
+      await fetchDashboardData();
+      setTimeout(() => setStaffSuccess(""), 3000);
     } catch (err) {
-      console.error("Error updating staff member:", err);
-      setStaffError("שגיאת שרת ברגע השמירה.");
+      setStaffError(getPublicErrorMessage(err, "כשל בעדכון פרטי העובד."));
     }
   };
-
   const handleDeleteStaffMember = async (id: string, name: string) => {
     requestConfirmation(
       "מחיקת עובד",
-      `האם אתה בטוח שברצונך למחוק לחלוטין את העובד ${name}? הפעולה תמחק את שעות הפעילות והקטלוג שלו.`,
+      `האם להשבית את העובד ${name}? תורים קיימים יישמרו, אך לא יהיה ניתן להזמין אליו תורים חדשים.`,
       async () => {
-        const currentUser = authorizedUser;
-        if (currentUser?.role === 'SUPER_ADMIN') {
-          const incomingUpdatedStaffData = staff.filter(s => s.id !== id);
-          // Absolute Master Save Override
-          if (currentUser?.role === 'SUPER_ADMIN' && isEditModeActive) {
-            // Completely bypass regular staff/stylist encapsulation filters
-            // Direct write/overwrite to the absolute Master Root Database Array state
-            setMasterServicesData(maleServices);
-            setMasterStaffData(incomingUpdatedStaffData);
-            // Force immediate local storage persistence sync if applicable
-            localStorage.setItem('app_master_services', JSON.stringify(maleServices));
-          } else if (currentUser?.role === 'SUPER_ADMIN') {
-            // Overwrite the root database state array completely and force real-time broadcast to all views
-            setMasterServicesArray(maleServices); // Keep services as is
-            setMasterStaffArray(incomingUpdatedStaffData);
-          }
-
-          try {
-            await fetch(`/api/admin/staff/${id}?isSuperAdmin=true`, {
-              method: "DELETE"
-            });
-            setStaffSuccess(`העובד ${name} נמחק בהצלחה מהמערכת.`);
-            setTimeout(() => setStaffSuccess(""), 3000);
-          } catch (err) {
-            console.error("Error committing SUPER_ADMIN staff deletion:", err);
-          }
-          return;
-        }
-
         try {
-          const res = await fetch(`/api/admin/staff/${id}`, {
-            method: "DELETE"
-          });
-          if (res.ok) {
-            setStaffSuccess(`העובד ${name} נמחק בהצלחה מהמערכת.`);
-            await fetchDashboardData();
-            setTimeout(() => setStaffSuccess(""), 3000);
-          } else {
-            const errData = await res.json();
-            setStaffError(errData.error || "כשל במחיקת העובד.");
-          }
+          await deactivateStaff(id);
+          setStaffSuccess(`העובד ${name} הושבת בהצלחה.`);
+          await fetchDashboardData();
+          setTimeout(() => setStaffSuccess(""), 3000);
         } catch (err) {
-          console.error("Error deleting staff member:", err);
-          setStaffError("שגיאת שרת ברגע המחיקה.");
+          setStaffError(getPublicErrorMessage(err, "כשל בהשבתת העובד."));
         }
       }
     );
@@ -359,26 +373,25 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
     setLoading(true);
     setError("");
     try {
-      const res = await fetch("/api/admin/dashboard");
-      if (!res.ok) throw new Error("פקודת שרת להפקת נתונים נכשלה");
-      const data = await res.json();
+      const data = await getAdminDashboardData(selectedServicesStaffId || undefined);
       setKpis(data.kpis);
       setAppointments(data.appointments || []);
       setCustomers(data.customers || []);
       setStaff(data.staff || []);
       setStaffHours(data.staffHours || {});
+      if (!selectedServicesStaffId && data.staff?.[0]?.id) {
+        setSelectedServicesStaffId(data.staff[0].id);
+      }
 
-      // Load services dynamically for the selected stylist
-      const servicesRes = await fetch(`/api/services?staffId=${selectedServicesStaffId}`);
-      if (servicesRes.ok) {
-        const servicesData = await servicesRes.json();
-        setMaleServices(servicesData.maleServices || []);
-        setFemaleServiceTypesList(servicesData.femaleServiceTypesList || []);
-        setServiceCategories(servicesData.categories || { male: true, female: true, combined: true });
+      if (data.services) {
+        setMaleServices(data.services.maleServices || []);
+        setFemaleServiceTypesList(data.services.femaleServiceTypesList || []);
+        setServiceCategories(
+          data.services.categories || { male: true, female: true, combined: false },
+        );
       }
     } catch (err: any) {
-      console.error(err);
-      setError("כשל באחזור נתונים מהשרת. אנא ודא שהשרת רץ ונסה שנית.");
+      setError(getPublicErrorMessage(err, "כשל באחזור הנתונים מ-Supabase."));
     } finally {
       setLoading(false);
     }
@@ -387,99 +400,84 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
   const [selectedHoursStaffId, setSelectedHoursStaffId] = useState<string>("");
 
   const handleSaveStaffHours = async (staffId: string, hours: any[]) => {
-    const currentUser = authorizedUser;
-    if (currentUser?.role === 'SUPER_ADMIN' && isEditModeActive) {
-      setStaffHours(prev => ({
-        ...prev,
-        [staffId]: hours
-      }));
-      localStorage.setItem('app_master_staff_hours', JSON.stringify({ ...staffHours, [staffId]: hours }));
-    }
-
     try {
-      const res = await fetch("/api/admin/staff/hours", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ staffId, hours })
-      });
-      if (res.ok) {
-        setStaffHours(prev => ({
-          ...prev,
-          [staffId]: hours
-        }));
-      }
+      await saveStaffHours(staffId, hours);
+      setStaffHours((previous) => ({ ...previous, [staffId]: hours }));
     } catch (err) {
-      console.error("Error saving staff hours:", err);
+      setError(getPublicErrorMessage(err, "לא הצלחנו לשמור את שעות העבודה."));
     }
   };
 
-  useEffect(() => {
-    if (userEmail && (userRole === "admin" || userRole === "staff" || userRole === "SUPER_ADMIN" || userEmail.toLowerCase() === "eden.shmuel@gmail.com")) {
-      const emailLower = userEmail.toLowerCase();
-      const staffIdPart = emailLower.split("@")[0];
-
-      if (userRole === "SUPER_ADMIN" || emailLower === "eden.shmuel@gmail.com" || staffIdPart === "super_master" || staffIdPart === "eden") {
-        setAuthorizedUser({
-          id: "super_master",
-          name: "עדן (מנהל מערכת ראשי)",
-          role: "SUPER_ADMIN" as any,
-          accessCode: "150588"
-        });
-      } else if (staffIdPart === "matan" || emailLower.includes("admin")) {
-        setAuthorizedUser({
-          id: "matan",
-          name: "מתן אלון",
-          role: "admin",
-          accessCode: "123654"
-        });
-      } else if (staffIdPart === "naor" || emailLower.includes("staff")) {
-        setAuthorizedUser({
-          id: "naor",
-          name: "נאור עזרן",
-          role: "staff",
-          accessCode: "987456"
-        });
-      } else {
-        // Authenticate new staff profiles dynamically by matching their IDs directly in live memory
-        fetch("/api/staff")
-          .then(res => res.json())
-          .then(data => {
-            if (Array.isArray(data)) {
-              const matched = data.find(s => s.id === staffIdPart);
-              if (matched) {
-                setAuthorizedUser(matched);
-              } else {
-                setAuthorizedUser({
-                  id: staffIdPart,
-                  name: staffIdPart,
-                  role: userRole as "admin" | "staff",
-                  accessCode: ""
-                });
-              }
-            }
-          })
-          .catch(err => {
-            console.error("Error dynamically authorizing new user:", err);
-            setAuthorizedUser({
-              id: staffIdPart,
-              name: staffIdPart,
-              role: userRole as "admin" | "staff",
-              accessCode: ""
-            });
-          });
-      }
+  const handleRestoreCategory = async (category: "male" | "female") => {
+    if (!selectedServicesStaffId) {
+      setServiceError("יש לבחור עובד לפני שחזור הקטגוריה.");
+      return;
     }
-  }, [userEmail, userRole]);
 
+    try {
+      await saveService({
+        staffId: selectedServicesStaffId,
+        category,
+        name: category === "male" ? "תספורת מבוגר" : "תספורת ועיצוב קצוות",
+        price: category === "male" ? 100 : 180,
+        duration: category === "male" ? 30 : 50,
+      });
+      setServiceSuccess(
+        category === "male"
+          ? "קטגוריית גברים שוחזרה בהצלחה!"
+          : "קטגוריית נשים שוחזרה בהצלחה!",
+      );
+      setTimeout(() => setServiceSuccess(""), 3000);
+      await fetchDashboardData();
+    } catch (err) {
+      setServiceError(getPublicErrorMessage(err, "לא הצלחנו לשחזר את הקטגוריה."));
+    }
+  };
+  useEffect(() => {
+    if (!userEmail || !["owner", "manager", "staff"].includes(userRole || "")) {
+      setAuthorizedUser(null);
+      return;
+    }
+
+    setAuthorizedUser({
+      id: authenticatedStaffId || `account-${userEmail}`,
+      name: displayName || userEmail,
+      role:
+        userRole === "owner"
+          ? "SUPER_ADMIN"
+          : userRole === "manager"
+            ? "admin"
+            : "staff",
+      accessCode: "••••••",
+    });
+  }, [userEmail, userRole, authenticatedStaffId, displayName]);
   useEffect(() => {
     if (authorizedUser) {
       if (authorizedUser.role === "SUPER_ADMIN") {
-        setSelectedServicesStaffId("matan");
+        setSelectedServicesStaffId((current) => current || "");
       } else {
-        setSelectedServicesStaffId(authorizedUser.id);
+        setSelectedServicesStaffId(authenticatedStaffId || authorizedUser.id);
       }
     }
-  }, [authorizedUser]);
+  }, [authorizedUser, authenticatedStaffId]);
+
+  useEffect(() => {
+    if (!authorizedUser || staff.length === 0) return;
+    const targetStaffId =
+      authorizedUser.role === "staff"
+        ? authenticatedStaffId || authorizedUser.id
+        : staff.some((member) => member.id === newAppForm.staffId)
+          ? newAppForm.staffId
+          : staff[0].id;
+    if (targetStaffId && targetStaffId !== newAppForm.staffId) {
+      setNewAppForm((current) => ({ ...current, staffId: targetStaffId }));
+    }
+  }, [
+    authorizedUser,
+    authenticatedStaffId,
+    staff,
+    newAppForm.staffId,
+  ]);
 
   const setMasterServicesArray = (incomingUpdatedData: any[], category?: "male" | "female") => {
     const targetCat = category || serviceForm.category;
@@ -558,100 +556,19 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
       return;
     }
 
-    const currentUser = authorizedUser;
-    if (currentUser?.role === "SUPER_ADMIN") {
-      const serviceId = serviceForm.id || (serviceForm.category === "male" ? `m_${Date.now()}` : `ft_${Date.now()}`);
-      const newService = serviceForm.category === "male"
-        ? {
-            id: serviceId,
-            name: serviceForm.name,
-            price: serviceForm.price,
-            duration: serviceForm.duration,
-            desc: serviceForm.desc || "מחיר קבוע לכל סוגי השיער"
-          }
-        : {
-            id: serviceId,
-            name: serviceForm.name,
-            priceBase: Number(serviceForm.price),
-            durationBase: Number(serviceForm.duration),
-            desc: serviceForm.desc || ""
-          };
-
-      let incomingUpdatedData;
-      if (serviceForm.category === "male") {
-        incomingUpdatedData = [...maleServices];
-        const idx = incomingUpdatedData.findIndex(s => s.id === serviceId);
-        if (idx > -1) {
-          incomingUpdatedData[idx] = newService;
-        } else {
-          incomingUpdatedData.push(newService);
-        }
-      } else {
-        incomingUpdatedData = [...femaleServiceTypesList];
-        const idx = incomingUpdatedData.findIndex(s => s.id === serviceId);
-        if (idx > -1) {
-          incomingUpdatedData[idx] = newService;
-        } else {
-          incomingUpdatedData.push(newService);
-        }
-      }
-
-      // Absolute Master Save Override
-      if (currentUser?.role === 'SUPER_ADMIN' && isEditModeActive) {
-        // Completely bypass regular staff/stylist encapsulation filters
-        // Direct write/overwrite to the absolute Master Root Database Array state
-        setMasterServicesData(incomingUpdatedData);
-        setMasterStaffData(staff);
-        // Force immediate local storage persistence sync if applicable
-        localStorage.setItem('app_master_services', JSON.stringify(incomingUpdatedData));
-      } else if (currentUser?.role === 'SUPER_ADMIN') {
-        // Overwrite the root database state array completely and force real-time broadcast to all views
-        setMasterServicesArray(incomingUpdatedData);
-        setMasterStaffArray(staff);
-      }
-
-      try {
-        await fetch("/api/services", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            ...serviceForm,
-            id: serviceId,
-            staffId: selectedServicesStaffId,
-            isSuperAdmin: true,
-            isGlobalEditActive: isEditModeActive
-          })
-        });
-        setServiceSuccess("השירות נשמר בהצלחה!");
-        await fetchDashboardData();
-        setTimeout(() => {
-          setShowServiceModal(false);
-          setServiceSuccess("");
-          setEditingService(null);
-        }, 1000);
-      } catch (err) {
-        console.error("Error committing SUPER_ADMIN service write:", err);
-      }
-      return;
-    }
-
     try {
-      const res = await fetch("/api/services", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...serviceForm,
-          staffId: selectedServicesStaffId,
-          isSuperAdmin: authorizedUser?.role === "SUPER_ADMIN"
-        })
-      });
-
-      if (!res.ok) {
-        const errJson = await res.json();
-        setServiceError(errJson.error || "נכשל בשמירת השירות במערכת.");
-        return;
+      if (!selectedServicesStaffId) {
+        throw new Error("staff_required");
       }
-
+      await saveService({
+        id: serviceForm.id || undefined,
+        category: serviceForm.category,
+        name: serviceForm.name,
+        price: Number(serviceForm.price),
+        duration: Number(serviceForm.duration),
+        description: serviceForm.desc,
+        staffId: selectedServicesStaffId,
+      });
       setServiceSuccess("השירות נשמר בהצלחה!");
       await fetchDashboardData();
       
@@ -661,8 +578,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
         setEditingService(null);
       }, 1000);
     } catch (err) {
-      console.error("Error saving service:", err);
-      setServiceError("שגיאת תקשורת עם השרת.");
+      setServiceError(getPublicErrorMessage(err, "נכשל בשמירת השירות במערכת."));
     }
   };
 
@@ -671,54 +587,11 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
       "מחיקת שירות",
       "האם אתה בטוח שברצונך למחוק שירות זה?",
       async () => {
-        const currentUser = authorizedUser;
-        if (currentUser?.role === "SUPER_ADMIN") {
-          let incomingUpdatedData;
-          if (category === "male") {
-            incomingUpdatedData = maleServices.filter(s => s.id !== id);
-          } else {
-            incomingUpdatedData = femaleServiceTypesList.filter(s => s.id !== id);
-          }
-
-          // Absolute Master Save Override
-          if (currentUser?.role === 'SUPER_ADMIN' && isEditModeActive) {
-            // Completely bypass regular staff/stylist encapsulation filters
-            // Direct write/overwrite to the absolute Master Root Database Array state
-            setMasterServicesData(incomingUpdatedData);
-            setMasterStaffData(staff);
-            // Force immediate local storage persistence sync if applicable
-            localStorage.setItem('app_master_services', JSON.stringify(incomingUpdatedData));
-          } else if (currentUser?.role === 'SUPER_ADMIN') {
-            // Overwrite the root database state array completely and force real-time broadcast to all views
-            setMasterServicesArray(incomingUpdatedData, category);
-            setMasterStaffArray(staff);
-          }
-
-          try {
-            await fetch(`/api/services/${category}/${id}?staffId=${selectedServicesStaffId}&isSuperAdmin=true&isGlobalEditActive=${isEditModeActive}`, {
-              method: "DELETE"
-            });
-            await fetchDashboardData();
-          } catch (err) {
-            console.error("Error committing SUPER_ADMIN service deletion:", err);
-          }
-          return;
-        }
-
         try {
-          const isSuper = authorizedUser?.role === "SUPER_ADMIN";
-          const res = await fetch(`/api/services/${category}/${id}?staffId=${selectedServicesStaffId}${isSuper ? "&isSuperAdmin=true" : ""}`, {
-            method: "DELETE"
-          });
-          if (res.ok) {
-            await fetchDashboardData();
-          } else {
-            try {
-              alert("נכשל במחיקת השירות");
-            } catch (e) {}
-          }
+          await removeServiceFromStaff(selectedServicesStaffId, id);
+          await fetchDashboardData();
         } catch (err) {
-          console.error("Error deleting service:", err);
+          setServiceError(getPublicErrorMessage(err, "נכשל בהסרת השירות."));
         }
       }
     );
@@ -730,67 +603,18 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
       "מחיקת קטגוריה",
       `האם אתה בטוח שברצונך למחוק לחלוטין את כל קטגוריית ${categoryName} עבור עובד זה?`,
       async () => {
-        const currentUser = authorizedUser;
-        if (currentUser?.role === "SUPER_ADMIN") {
-          // Absolute Master Save Override
-          if (currentUser?.role === 'SUPER_ADMIN' && isEditModeActive) {
-            // Completely bypass regular staff/stylist encapsulation filters
-            // Direct write/overwrite to the absolute Master Root Database Array state
-            setMasterServicesData([]);
-            setMasterStaffData(staff);
-            // Force immediate local storage persistence sync if applicable
-            localStorage.setItem('app_master_services', JSON.stringify([]));
-          } else if (currentUser?.role === 'SUPER_ADMIN') {
-            // Overwrite the root database state array completely and force real-time broadcast to all views
-            setMasterServicesArray([], category);
-            setMasterStaffArray(staff);
-          }
-          setServiceCategories(prev => ({
-            ...prev,
-            [category]: false
-          }));
-
-          try {
-            await fetch("/api/services/delete-category", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                staffId: selectedServicesStaffId,
-                category,
-                isSuperAdmin: true,
-                isGlobalEditActive: isEditModeActive
-              })
-            });
-            await fetchDashboardData();
-            setServiceSuccess(`הקטגוריה ${categoryName} נמחקה בהצלחה!`);
-            setTimeout(() => setServiceSuccess(""), 3000);
-          } catch (err) {
-            console.error("Error committing SUPER_ADMIN category deletion:", err);
-          }
-          return;
-        }
-
         try {
-          const res = await fetch("/api/services/delete-category", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              staffId: selectedServicesStaffId,
-              category,
-              isSuperAdmin: authorizedUser?.role === "SUPER_ADMIN"
-            })
-          });
-          if (res.ok) {
-            setServiceSuccess(`הקטגוריה ${categoryName} נמחקה בהצלחה!`);
-            setTimeout(() => setServiceSuccess(""), 3000);
-            await fetchDashboardData();
-          } else {
-            try {
-              alert("כשל במחיקת הקטגוריה");
-            } catch (e) {}
-          }
+          const services = category === "male" ? maleServices : femaleServiceTypesList;
+          await Promise.all(
+            services.map((service) =>
+              removeServiceFromStaff(selectedServicesStaffId, service.id),
+            ),
+          );
+          setServiceSuccess(`הקטגוריה ${categoryName} הוסרה מהעובד.`);
+          setTimeout(() => setServiceSuccess(""), 3000);
+          await fetchDashboardData();
         } catch (err) {
-          console.error("Error deleting category:", err);
+          setServiceError(getPublicErrorMessage(err, "כשל בהסרת הקטגוריה."));
         }
       }
     );
@@ -799,14 +623,12 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
   const handleToggleVip = async (customerId: string) => {
     setActionLoading(`vip-${customerId}`);
     try {
-      const res = await fetch(`/api/admin/customers/${customerId}/toggle-vip`, {
-        method: "POST"
-      });
-      if (res.ok) {
-        await fetchDashboardData();
-      }
+      const customer = customers.find((item) => item.id === customerId);
+      if (!customer) return;
+      await toggleCustomerVip(customerId, customer.isVip);
+      await fetchDashboardData();
     } catch (err) {
-      console.error("Error toggling VIP status:", err);
+      setError(getPublicErrorMessage(err, "לא הצלחנו לעדכן את סטטוס ה-VIP."));
     } finally {
       setActionLoading(null);
     }
@@ -815,16 +637,13 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
   const handleChangeStatus = async (appId: string, nextStatus: "approved" | "completed" | "pending") => {
     setActionLoading(`status-${appId}`);
     try {
-      const res = await fetch(`/api/appointments/${appId}/status`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: nextStatus })
-      });
-      if (res.ok) {
-        await fetchDashboardData();
-      }
+      await setAppointmentStatus(
+        appId,
+        nextStatus === "approved" ? "confirmed" : nextStatus,
+      );
+      await fetchDashboardData();
     } catch (err) {
-      console.error("Error changing status:", err);
+      setError(getPublicErrorMessage(err, "לא הצלחנו לשנות את סטטוס התור."));
     } finally {
       setActionLoading(null);
     }
@@ -835,30 +654,58 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
     setFormError("");
     setFormSuccess("");
     
-    if (!newAppForm.fullName || !newAppForm.phone || !newAppForm.date || !newAppForm.time) {
-      setFormError("נא למלא את כל שדות התור.");
+    if (!newAppForm.staffId || !newAppForm.date || !newAppForm.time) {
+      setFormError("נא לבחור עובד, תאריך ושעה.");
+      return;
+    }
+
+    if (
+      !newAppForm.isDummy &&
+      (!newAppForm.fullName || !newAppForm.phone || !newAppForm.serviceId)
+    ) {
+      setFormError("נא למלא את פרטי הלקוח ולבחור שירות.");
       return;
     }
 
     try {
-      const res = await fetch("/api/appointments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(newAppForm)
-      });
-
-      if (!res.ok) {
-        const errJson = await res.json();
-        setFormError(errJson.error || "נכשל ברישום התור הידני במערכת.");
-        return;
+      const startsAt = appointmentStartFromLocal(newAppForm.date, newAppForm.time);
+      if (newAppForm.isDummy) {
+        const endsAt = new Date(
+          new Date(startsAt).getTime() + newAppForm.duration * 60_000,
+        ).toISOString();
+        await createStaffBlock({
+          staffId: newAppForm.staffId,
+          startsAt,
+          endsAt,
+          kind: "manual_block",
+          note: newAppForm.fullName || "חסימת זמן ידנית",
+        });
+      } else {
+        await createAdminAppointment({
+          businessId: MASTER_TOR_BUSINESS_ID,
+          branchId: MASTER_TOR_BRANCH_ID,
+          staffId: newAppForm.staffId,
+          serviceId: newAppForm.serviceId,
+          optionIds: newAppForm.optionIds,
+          startsAt,
+          fullName: newAppForm.fullName,
+          phone: newAppForm.phone,
+        });
       }
 
-      setFormSuccess("התור נוסף בהצלחה ליומן!");
+      setFormSuccess(
+        newAppForm.isDummy
+          ? "חסימת הזמן נשמרה בהצלחה!"
+          : "התור נוסף בהצלחה ליומן!",
+      );
       setNewAppForm({
         fullName: "",
         phone: "",
-        staffId: authorizedUser?.role === "staff" ? "naor" : "matan",
-        serviceId: "m1",
+        staffId: authorizedUser?.role === "staff"
+          ? authenticatedStaffId || ""
+          : staff[0]?.id || "",
+        serviceId: maleServices[0]?.id || femaleServiceTypesList[0]?.id || "",
+        optionIds: [],
         serviceName: "תספורת מבוגר",
         price: 100,
         duration: 30,
@@ -874,50 +721,8 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
       }, 1500);
 
     } catch (err) {
-      console.error("Error creating manual booking:", err);
-      setFormError("שגיאת שרת ברגע הרישום.");
+      setFormError(getPublicErrorMessage(err, "נכשל ברישום התור הידני."));
     }
-  };
-
-  const handleKeyPress = (num: string) => {
-    setPasscodeError("");
-    if (passcode.length < 6) {
-      const val = passcode + num;
-      setPasscode(val);
-      
-      if (val.length === 6) {
-        if (String(val).trim() === "150588") {
-          const superAdminProfile: Staff = {
-            id: "super_master",
-            name: "עדן (מנהל מערכת ראשי)",
-            role: "SUPER_ADMIN" as any,
-            accessCode: "150588"
-          };
-          setAuthorizedUser(superAdminProfile);
-          setActiveTab("overview");
-          setNewAppForm(prev => ({ ...prev, staffId: "matan" }));
-          setPasscode("");
-          return;
-        } else {
-          const matched = staff.find(s => s.accessCode === val);
-          if (matched) {
-            setAuthorizedUser(matched);
-            setActiveTab("overview");
-            setNewAppForm(prev => ({ ...prev, staffId: matched.id }));
-            setPasscode("");
-          } else {
-            setPasscodeError("קוד גישה שגוי. נסה שנית.");
-            setTimeout(() => {
-              setPasscode("");
-            }, 600);
-          }
-        }
-      }
-    }
-  };
-
-  const handleBackspace = () => {
-    setPasscode(passcode.slice(0, -1));
   };
 
   // ---------------- SECURITY FILTRATION FOR THE AUTHENTICATED STAFF ----------------
@@ -1005,19 +810,58 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
       "האם אתה בטוח שברצונך לבטל/למחוק תור זה?",
       async () => {
         try {
-          const res = await fetch(`/api/appointments/${appId}`, {
-            method: "DELETE"
-          });
-          if (res.ok) {
-            await fetchDashboardData();
+          if (appId.startsWith("block:")) {
+            await deleteStaffBlock(appId.slice("block:".length));
           } else {
-            alert("נכשל בביטול התור");
+            await cancelAppointment(appId, "בוטל על ידי צוות העסק");
           }
+          await fetchDashboardData();
         } catch (err) {
-          console.error("Error deleting appointment:", err);
+          setError(getPublicErrorMessage(err, "נכשל בביטול התור."));
         }
       }
     );
+  };
+
+  const openRescheduleModal = (appointment: Appointment) => {
+    setRescheduleTarget(appointment);
+    setRescheduleForm({ date: appointment.date, time: appointment.time });
+    setRescheduleError("");
+  };
+
+  const closeRescheduleModal = () => {
+    if (rescheduleSaving) return;
+    setRescheduleTarget(null);
+    setRescheduleError("");
+  };
+
+  const handleRescheduleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const formData = new FormData(event.currentTarget as HTMLFormElement);
+    const requestedDate = String(formData.get("date") || rescheduleForm.date);
+    const requestedTime = String(formData.get("time") || rescheduleForm.time);
+
+    if (!rescheduleTarget || !requestedDate || !requestedTime) {
+      setRescheduleError("נא לבחור תאריך ושעה חדשים.");
+      return;
+    }
+
+    setRescheduleSaving(true);
+    setRescheduleError("");
+    try {
+      await rescheduleAppointment(
+        rescheduleTarget.id,
+        appointmentStartFromLocal(requestedDate, requestedTime),
+      );
+      await fetchDashboardData();
+      setRescheduleTarget(null);
+    } catch (err) {
+      setRescheduleError(
+        getPublicErrorMessage(err, "לא הצלחנו לשנות את מועד התור."),
+      );
+    } finally {
+      setRescheduleSaving(false);
+    }
   };
 
   const handleEmptySlotClick = (dateStr: string, timeStr: string) => {
@@ -1063,110 +907,26 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
     return { type: "empty" as const };
   };
 
-  // Passcode entrance keypad screen
+  // Backend authorization is derived from the active Supabase session and RLS membership.
   if (!authorizedUser) {
     return (
-      <div className="flex-1 flex flex-col justify-center items-center py-12 px-4 sm:px-6 lg:px-8 bg-gradient-to-b from-[#FAF9F6] to-[#F3F1EB] text-right" dir="rtl">
-        <div className="w-full max-w-md space-y-8">
-          
-          <div className="text-center space-y-3">
-            <div className="inline-flex items-center justify-center p-3.5 bg-brand-purple/10 text-brand-purple rounded-2xl mb-2 animate-bounce-short">
-              <Shield className="w-8 h-8" />
-            </div>
-            <h2 className="text-3xl font-extrabold text-gray-900 tracking-tight">כניסת צוות "מאסטר-תור"</h2>
-            <p className="text-xs text-gray-500 max-w-xs mx-auto leading-relaxed">
-              הזן את קוד הגישה האישי בן 6 הספרות כדי לפתוח את לוח הבקרה של אדמין.
-            </p>
-          </div>
-
-          <div className="bg-white rounded-3xl shadow-[0_10px_30px_rgba(124,58,237,0.06)] border border-gray-150 p-8 space-y-6">
-            
-            {/* Dots Display */}
-            <div className="flex justify-center gap-4 flex-row-reverse" dir="ltr">
-              {[0, 1, 2, 3, 4, 5].map((index) => {
-                const filled = passcode.length > index;
-                return (
-                  <div
-                    key={index}
-                    className={`w-4 h-4 rounded-full border transition-all duration-150 ${
-                      passcodeError 
-                        ? "bg-rose-500 border-rose-500 animate-bounce" 
-                        : filled 
-                          ? "bg-brand-purple border-brand-purple scale-110" 
-                          : "border-gray-300 bg-gray-50"
-                    }`}
-                  />
-                );
-              })}
-            </div>
-
-            {passcodeError && (
-              <p className="text-rose-600 text-xs text-center font-bold animate-pulse">{passcodeError}</p>
-            )}
-
-            {/* Tactile Keypad */}
-            <div className="grid grid-cols-3 gap-4" dir="ltr">
-              {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((num) => (
-                <button
-                  key={num}
-                  type="button"
-                  onClick={() => handleKeyPress(num)}
-                  className="h-14 w-14 mx-auto bg-gray-50 hover:bg-brand-purple/10 text-gray-800 hover:text-brand-purple rounded-full text-lg font-black flex items-center justify-center border border-gray-200/80 cursor-pointer transition-all active:scale-95"
-                >
-                  {num}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => setPasscode("")}
-                className="h-14 w-14 mx-auto bg-rose-50 hover:bg-rose-100 text-rose-600 rounded-full text-xs font-bold flex items-center justify-center border border-rose-100 cursor-pointer transition-all active:scale-95"
-              >
-                איפוס
-              </button>
-              <button
-                type="button"
-                onClick={() => handleKeyPress("0")}
-                className="h-14 w-14 mx-auto bg-gray-50 hover:bg-brand-purple/10 text-gray-800 hover:text-brand-purple rounded-full text-lg font-black flex items-center justify-center border border-gray-200/80 cursor-pointer transition-all active:scale-95"
-              >
-                0
-              </button>
-              <button
-                type="button"
-                onClick={handleBackspace}
-                className="h-14 w-14 mx-auto bg-gray-50 hover:bg-gray-100 text-gray-600 rounded-full text-sm font-bold flex items-center justify-center border border-gray-200 cursor-pointer transition-all active:scale-95"
-              >
-                ←
-              </button>
-            </div>
-
-            {/* Quick Helper Links */}
-            <div className="pt-4 border-t border-gray-100 flex flex-row justify-between text-[11px] text-gray-400 font-medium">
-              <button
-                type="button"
-                onClick={() => { setPasscode("123654"); handleKeyPress(""); }}
-                className="hover:text-brand-purple transition-colors cursor-pointer"
-              >
-                קוד מנהל (מתן) • 123654
-              </button>
-              <button
-                type="button"
-                onClick={() => { setPasscode("987456"); handleKeyPress(""); }}
-                className="hover:text-brand-purple transition-colors cursor-pointer"
-              >
-                קוד ספר (נאור) • 987456
-              </button>
-            </div>
-          </div>
+      <div className="admin-auth-gate" dir="rtl">
+        <div className="w-full max-w-md rounded-3xl border border-gray-150 bg-white p-8 text-center shadow-sm">
+          <Shield className="mx-auto mb-4 h-8 w-8 text-brand-purple" />
+          <h2 className="text-xl font-extrabold text-gray-900">בודק הרשאת צוות...</h2>
+          <p className="mt-2 text-xs text-gray-500">
+            הגישה ללוח הניהול מחייבת Supabase Session וחברות פעילה בעסק.
+          </p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 text-right relative" dir="rtl">
+    <div className="admin-dashboard max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 text-right relative" dir="rtl" data-admin-tab={activeTab}>
       
       {/* Top Header Control Bar */}
-      <div className="flex justify-between items-center mb-6 bg-white p-4 rounded-2xl border border-gray-150 shadow-[0_5px_15px_rgba(0,0,0,0.01)] flex-row">
+      <div className="admin-utility-bar flex justify-between items-center mb-6 bg-white p-4 rounded-2xl border border-gray-150 shadow-[0_5px_15px_rgba(0,0,0,0.01)] flex-row">
         <div className="text-right flex items-center gap-2.5">
           <div className="p-2 bg-brand-purple/10 text-brand-purple rounded-xl flex items-center justify-center">
             <Scissors className="w-4 h-4" />
@@ -1175,11 +935,32 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
         </div>
       </div>
 
-      <div className="flex flex-col lg:flex-row gap-8 items-start">
-        
+      <div className="admin-shell flex flex-col lg:flex-row gap-8 items-start">
+        <button
+          type="button"
+          className="admin-mobile-menu-trigger"
+          onClick={() => setIsSidebarOpen(true)}
+          aria-expanded={isSidebarOpen}
+          aria-controls="admin-sidebar-navigation"
+        >
+          <Menu aria-hidden="true" />
+          <span>תפריט ניהול</span>
+        </button>
+
+        <button
+          type="button"
+          className={`admin-sidebar-backdrop ${isSidebarOpen ? "is-open" : ""}`}
+          onClick={() => setIsSidebarOpen(false)}
+          aria-label="סגירת תפריט הניהול"
+          tabIndex={isSidebarOpen ? 0 : -1}
+        />
+
         {/* Dynamic Right Sidebar Navigation Panel */}
-        <aside className={`w-full ${isSidebarOpen ? "lg:w-72" : "lg:w-20"} lg:sticky lg:top-6 lg:h-fit shrink-0 transition-all duration-300`}>
-          <div className="bg-white border border-gray-150 rounded-3xl p-5 shadow-[0_5px_15px_rgba(0,0,0,0.01)] flex flex-col justify-between h-full min-h-[520px] transition-all">
+        <aside
+          id="admin-sidebar-navigation"
+          className={`admin-sidebar w-full ${isSidebarOpen ? "is-open lg:w-72" : "is-collapsed lg:w-20"} lg:sticky lg:top-6 lg:h-fit shrink-0 transition-all duration-300`}
+        >
+          <div className="admin-sidebar__panel bg-white border border-gray-150 rounded-3xl p-5 shadow-[0_5px_15px_rgba(0,0,0,0.01)] flex flex-col justify-between h-full min-h-[520px] transition-all">
             
             {isSidebarOpen ? (
               <div className="space-y-6">
@@ -1200,7 +981,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                     <span className="text-[10px] text-gray-400 font-semibold block">שלום,</span>
                     <span className="text-sm font-black text-gray-900 block mt-0.5">{authorizedUser.name} 👋</span>
                     <span className="inline-block px-2 py-0.5 mt-1.5 bg-brand-purple/10 text-brand-purple rounded text-[9px] font-bold">
-                      {authorizedUser.role === "SUPER_ADMIN" ? "מנהל מערכת ראשי" : authorizedUser.role === "admin" ? "מנהל מערכת" : "ספר צוות"}
+                      {authorizedUser.role === "SUPER_ADMIN" ? "בעל העסק" : authorizedUser.role === "admin" ? "מנהל העסק" : "ספר צוות"}
                     </span>
                   </div>
                 </div>
@@ -1219,7 +1000,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                   </div>
 
                   <button
-                    onClick={() => setActiveTab("overview")}
+                    onClick={() => handleAdminNavigation("overview")}
                     className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold text-right transition-all duration-200 flex flex-row items-center justify-start gap-3 cursor-pointer ${
                       activeTab === "overview" ? "bg-brand-purple text-white shadow-xs scale-[1.01]" : "text-gray-500 hover:text-gray-950 hover:bg-gray-50"
                     }`}
@@ -1229,7 +1010,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                   </button>
 
                   <button
-                    onClick={() => setActiveTab("calendar")}
+                    onClick={() => handleAdminNavigation("calendar")}
                     className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold text-right transition-all duration-200 flex flex-row items-center justify-start gap-3 cursor-pointer ${
                       activeTab === "calendar" ? "bg-brand-purple text-white shadow-xs scale-[1.01]" : "text-gray-500 hover:text-gray-950 hover:bg-gray-50"
                     }`}
@@ -1240,7 +1021,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
 
                   {/* Extended Node - Visible to Admin and Naor (Staff) */}
                   <button
-                    onClick={() => setActiveTab("services")}
+                    onClick={() => handleAdminNavigation("services")}
                     className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold text-right transition-all duration-200 flex flex-row items-center justify-start gap-3 cursor-pointer ${
                       activeTab === "services" ? "bg-brand-purple text-white shadow-xs scale-[1.01]" : "text-gray-500 hover:text-gray-950 hover:bg-gray-50"
                     }`}
@@ -1252,7 +1033,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                   {(authorizedUser.role === "admin" || authorizedUser.role === "SUPER_ADMIN") && (
                     <>
                       <button
-                        onClick={() => setActiveTab("customers")}
+                        onClick={() => handleAdminNavigation("customers")}
                         className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold text-right transition-all duration-200 flex flex-row items-center justify-start gap-3 cursor-pointer relative ${
                           activeTab === "customers" ? "bg-brand-purple text-white shadow-xs scale-[1.01]" : "text-gray-500 hover:text-gray-950 hover:bg-gray-50"
                         }`}
@@ -1265,7 +1046,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                       </button>
 
                       <button
-                        onClick={() => setActiveTab("staff")}
+                        onClick={() => handleAdminNavigation("staff")}
                         className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold text-right transition-all duration-200 flex flex-row items-center justify-start gap-3 cursor-pointer ${
                           activeTab === "staff" ? "bg-brand-purple text-white shadow-xs scale-[1.01]" : "text-gray-500 hover:text-gray-950 hover:bg-gray-50"
                         }`}
@@ -1275,7 +1056,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                       </button>
 
                       <button
-                        onClick={() => setActiveTab("reports")}
+                        onClick={() => handleAdminNavigation("reports")}
                         className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold text-right transition-all duration-200 flex flex-row items-center justify-start gap-3 cursor-pointer ${
                           activeTab === "reports" ? "bg-brand-purple text-white shadow-xs scale-[1.01]" : "text-gray-500 hover:text-gray-950 hover:bg-gray-50"
                         }`}
@@ -1285,7 +1066,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                       </button>
 
                       <button
-                        onClick={() => setActiveTab("settings")}
+                        onClick={() => handleAdminNavigation("settings")}
                         className={`w-full py-2.5 px-4 rounded-xl text-xs font-bold text-right transition-all duration-200 flex flex-row items-center justify-start gap-3 cursor-pointer ${
                           activeTab === "settings" ? "bg-brand-purple text-white shadow-xs scale-[1.01]" : "text-gray-500 hover:text-gray-950 hover:bg-gray-50"
                         }`}
@@ -1315,7 +1096,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                 {/* Collapsed Nav Icons */}
                 <nav className="space-y-4 flex flex-col items-center w-full">
                   <button
-                    onClick={() => setActiveTab("overview")}
+                    onClick={() => handleAdminNavigation("overview")}
                     className={`p-2.5 rounded-xl transition-all duration-200 flex items-center justify-center cursor-pointer ${
                       activeTab === "overview" ? "bg-brand-purple text-white shadow-xs scale-105" : "text-gray-400 hover:text-gray-950 hover:bg-gray-50"
                     }`}
@@ -1325,7 +1106,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                   </button>
 
                   <button
-                    onClick={() => setActiveTab("calendar")}
+                    onClick={() => handleAdminNavigation("calendar")}
                     className={`p-2.5 rounded-xl transition-all duration-200 flex items-center justify-center cursor-pointer ${
                       activeTab === "calendar" ? "bg-brand-purple text-white shadow-xs scale-105" : "text-gray-400 hover:text-gray-950 hover:bg-gray-50"
                     }`}
@@ -1335,7 +1116,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                   </button>
 
                   <button
-                    onClick={() => setActiveTab("services")}
+                    onClick={() => handleAdminNavigation("services")}
                     className={`p-2.5 rounded-xl transition-all duration-200 flex items-center justify-center cursor-pointer ${
                       activeTab === "services" ? "bg-brand-purple text-white shadow-xs scale-105" : "text-gray-400 hover:text-gray-950 hover:bg-gray-50"
                     }`}
@@ -1347,7 +1128,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                   {(authorizedUser.role === "admin" || authorizedUser.role === "SUPER_ADMIN") && (
                     <>
                       <button
-                        onClick={() => setActiveTab("customers")}
+                        onClick={() => handleAdminNavigation("customers")}
                         className={`p-2.5 rounded-xl transition-all duration-200 flex items-center justify-center cursor-pointer relative ${
                           activeTab === "customers" ? "bg-brand-purple text-white shadow-xs scale-105" : "text-gray-400 hover:text-gray-950 hover:bg-gray-50"
                         }`}
@@ -1360,7 +1141,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                       </button>
 
                       <button
-                        onClick={() => setActiveTab("staff")}
+                        onClick={() => handleAdminNavigation("staff")}
                         className={`p-2.5 rounded-xl transition-all duration-200 flex items-center justify-center cursor-pointer ${
                           activeTab === "staff" ? "bg-brand-purple text-white shadow-xs scale-105" : "text-gray-400 hover:text-gray-950 hover:bg-gray-50"
                         }`}
@@ -1370,7 +1151,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                       </button>
 
                       <button
-                        onClick={() => setActiveTab("reports")}
+                        onClick={() => handleAdminNavigation("reports")}
                         className={`p-2.5 rounded-xl transition-all duration-200 flex items-center justify-center cursor-pointer ${
                           activeTab === "reports" ? "bg-brand-purple text-white shadow-xs scale-105" : "text-gray-400 hover:text-gray-950 hover:bg-gray-50"
                         }`}
@@ -1380,7 +1161,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                       </button>
 
                       <button
-                        onClick={() => setActiveTab("settings")}
+                        onClick={() => handleAdminNavigation("settings")}
                         className={`p-2.5 rounded-xl transition-all duration-200 flex items-center justify-center cursor-pointer ${
                           activeTab === "settings" ? "bg-brand-purple text-white shadow-xs scale-105" : "text-gray-400 hover:text-gray-950 hover:bg-gray-50"
                         }`}
@@ -1418,10 +1199,10 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
         </aside>
 
         {/* Main Viewport Content Block */}
-        <div className="flex-1 space-y-6 w-full">
+        <div className="admin-main flex-1 space-y-6 w-full">
 
         {/* Header welcome banner */}
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-3xl border border-gray-100 shadow-[0_5px_15px_rgba(0,0,0,0.01)]">
+        <div className="admin-welcome flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-white p-6 rounded-3xl border border-gray-100 shadow-[0_5px_15px_rgba(0,0,0,0.01)]">
           <div>
             <span className="text-[10px] uppercase font-bold text-brand-purple tracking-widest block">ניהול מתוחכם</span>
             <h1 className="text-2xl sm:text-3xl font-black text-gray-900 tracking-tight">
@@ -1493,7 +1274,11 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
               מצב זה מאפשר לך לבדוק את תהליך ההזמנה של הלקוחות שלך בזמן אמת, כולל שירותים, תעריפים וצוות הספרים שהגדרת. כל פעולה כאן תתבצע מול השרת החי בדיוק כפי שהלקוח יחווה אותה.
             </p>
             <div className="border border-gray-100 rounded-2xl p-4 bg-gray-50/50">
-              <BookingWizard userEmail={userEmail} key={`wizard-${liveClientPreview}-${maleServices.length}-${femaleServiceTypesList.length}-${staff.length}`} />
+              <BookingWizard
+                userEmail={userEmail}
+                bookingMode="guest"
+                key={`wizard-${liveClientPreview}-${maleServices.length}-${femaleServiceTypesList.length}-${staff.length}`}
+              />
             </div>
           </div>
         ) : (
@@ -1510,7 +1295,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
         )}
 
         {/* Stylist Filter Dropdown */}
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4 bg-white p-4 rounded-3xl border border-gray-150 shadow-[0_5px_15px_rgba(0,0,0,0.01)]" dir="rtl">
+        <div className="admin-filter-bar flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4 bg-white p-4 rounded-3xl border border-gray-150 shadow-[0_5px_15px_rgba(0,0,0,0.01)]" dir="rtl">
           <div className="text-right">
             <span className="text-[10px] uppercase font-bold text-brand-purple tracking-widest block">סינון מדדי ביצועים</span>
             <span className="text-xs text-gray-500 mt-0.5 block">סנן את ה-KPIs וההכנסות החודשיות לפי ספר פעיל במערכת</span>
@@ -1531,7 +1316,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
         </div>
 
         {/* Dynamic KPI Cards Strip */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+        <div className="admin-kpis grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
           
           {/* KPI 1: Monthly Income */}
           <div className="bg-white p-5 rounded-2xl border border-gray-100 shadow-2xs hover:shadow-xs transition-shadow duration-350">
@@ -1603,11 +1388,11 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
           <span className="text-sm font-medium text-gray-500">מבצע קריאת נתונים מאובטחת מהשרת...</span>
         </div>
       ) : (
-        <div className="space-y-6 animate-fade-in">
+        <div className="admin-tab-content space-y-6 animate-fade-in">
           
           {/* TAB 1: OVERVIEW */}
           {activeTab === "overview" && (
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+            <div className="admin-overview grid grid-cols-1 lg:grid-cols-12 gap-8">
               
               {/* Today's Appointments View (Left - 8 cols) */}
               <div className="lg:col-span-8 bg-white border border-gray-100 rounded-3xl p-6 shadow-2xs">
@@ -1739,9 +1524,9 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
 
           {/* TAB 2: WEEKLY CALENDAR & GRID */}
           {activeTab === "calendar" && (
-            <div className="space-y-6">
+            <div className="admin-calendar space-y-6">
               
-              <div className="flex flex-col sm:flex-row justify-between items-center bg-gray-50 p-5 rounded-2xl border border-gray-200 gap-4 text-right">
+              <div className="admin-calendar__toolbar flex flex-col sm:flex-row justify-between items-center bg-gray-50 p-5 rounded-2xl border border-gray-200 gap-4 text-right">
                 <div className="space-y-1">
                   <h3 className="font-extrabold text-[#111827] text-base">יומן לוח הזמנים השבועי</h3>
                   <p className="text-xs text-gray-500">תכנון פנימי שבועי (ראשון - חמישי), דאבל-בוקינגס מסומנים באדום.</p>
@@ -1782,8 +1567,8 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
 
               {/* Manual Add Appointment Modal Overlay */}
               {showAddForm && (
-                <div className="fixed inset-0 bg-gray-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-[999]" dir="rtl">
-                  <div className="bg-white rounded-3xl border border-gray-150 p-6 shadow-2xl max-w-xl w-full animate-scale-up text-right space-y-4">
+                <div className="admin-modal-backdrop fixed inset-0 bg-gray-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-[999]" dir="rtl">
+                  <div className="admin-modal bg-white rounded-3xl border border-gray-150 p-6 shadow-2xl max-w-xl w-full animate-scale-up text-right space-y-4">
                     <div className="flex justify-between items-center border-b pb-3">
                       <button
                         onClick={() => {
@@ -1796,7 +1581,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                       >
                         <X className="w-5 h-5" />
                       </button>
-                      <h4 className="font-extrabold text-base text-brand-purple">קביעת תור ידני / חסימת זמן</h4>
+                      <h4 className="font-extrabold text-base text-brand-purple">קביעת תור / חסימת זמן</h4>
                     </div>
                     
                     {formError && (
@@ -1811,11 +1596,11 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                     )}
 
                     <form onSubmit={handleManualAppSubmit} className="space-y-4">
-                      {/* Toggle for Dummy Appointment (Errands/Breaks) */}
+                      {/* Toggle for a real backend time block */}
                       <div className="bg-brand-purple/5 border border-brand-purple/10 rounded-2xl p-3.5 flex items-center justify-between">
                         <div className="text-right">
                           <label className="text-xs font-black text-brand-purple cursor-pointer select-none block" htmlFor="isDummyToggle">
-                            תור דמה (הפסקה / סידורים) ☕
+                            חסימת זמן ביומן (הפסקה / סידורים) ☕
                           </label>
                           <span className="text-[10px] text-gray-500 block">חסום שעות אלו ללקוחות (מציג כלא-זמין ביומן הציבורי)</span>
                         </div>
@@ -1830,10 +1615,9 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                                 ...newAppForm,
                                 isDummy: true,
                                 fullName: "הפסקה / סידורים",
-                                phone: "0500000000",
+                                phone: "",
                                 price: 0,
-                                serviceId: "dummy",
-                                serviceName: "חסימה (הפסקה / סידורים)",
+                                serviceName: "חסימת זמן",
                                 duration: 30
                               });
                             } else {
@@ -1842,10 +1626,11 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                                 isDummy: false,
                                 fullName: "",
                                 phone: "",
-                                price: 100,
-                                serviceId: "m1",
-                                serviceName: "תספורת מבוגר",
-                                duration: 30
+                                price: manualServices[0]?.priceAgorot / 100 || 0,
+                                serviceId: manualServices[0]?.id || "",
+                                optionIds: getDefaultServiceOptionIds(manualServices[0]),
+                                serviceName: manualServices[0]?.name || "",
+                                duration: manualServices[0]?.durationMinutes || 0
                               });
                             }
                           }}
@@ -1893,22 +1678,86 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                             <select 
                               value={newAppForm.serviceId}
                               onChange={(e) => {
-                                const val = e.target.value;
-                                let name = "תספורת מבוגר";
-                                let p = 100;
-                                let d = 30;
-                                if (val === "m2") { name = "תספורת ילד"; p = 80; d = 25; }
-                                if (val === "ft1") { name = "תספורת ועיצוב קצוות"; p = 180; d = 50; }
-                                if (val === "ft3") { name = "פן פרימיום ועיצוב מלא"; p = 100; d = 40; }
-                                setNewAppForm({...newAppForm, serviceId: val, serviceName: name, price: p, duration: d});
+                                const selected = manualServices.find(
+                                  (service) => service.id === e.target.value,
+                                );
+                                if (!selected) return;
+                                setNewAppForm({
+                                  ...newAppForm,
+                                  serviceId: selected.id,
+                                  optionIds: getDefaultServiceOptionIds(selected),
+                                  serviceName: selected.name,
+                                  price: selected.priceAgorot / 100,
+                                  duration: selected.durationMinutes,
+                                });
                               }}
                               className="w-full px-3 py-2 border rounded-xl text-xs bg-white focus:border-brand-purple outline-none"
                             >
-                              <option value="m1">תספורת מבוגר גבר - ₪100</option>
-                              <option value="m2">תספורת ילד גבר - ₪80</option>
-                              <option value="ft1">תספורת ועיצוב קצוות - ₪180</option>
-                              <option value="ft3">פן פרימיום - ₪100</option>
+                              {manualServices.length === 0 && (
+                                <option value="">אין שירותים זמינים לעובד</option>
+                              )}
+                              {manualServices.map((service) => (
+                                <option key={service.id} value={service.id}>
+                                  {service.name} — ₪{service.priceAgorot / 100}
+                                </option>
+                              ))}
                             </select>
+                            {(() => {
+                              const selected = manualServices.find(
+                                (service) => service.id === newAppForm.serviceId,
+                              );
+                              const options = selected?.options || [];
+                              const groupSlugs = [
+                                ...new Set<string>(
+                                  options.map((option: any) => option.groupSlug),
+                                ),
+                              ];
+
+                              return groupSlugs.map((groupSlug) => {
+                                const groupOptions = options.filter(
+                                  (option: any) => option.groupSlug === groupSlug,
+                                );
+                                return (
+                                  <label
+                                    key={groupSlug}
+                                    className="mt-2 block text-[10px] font-bold text-gray-500"
+                                  >
+                                    {groupSlug === "hair-type" ? "סוג שיער" : "אורך שיער"}
+                                    <select
+                                      value={
+                                        groupOptions.find((option: any) =>
+                                          newAppForm.optionIds.includes(option.id),
+                                        )?.id || ""
+                                      }
+                                      onChange={(event) => {
+                                        const groupOptionIds = new Set(
+                                          groupOptions.map((option: any) => option.id),
+                                        );
+                                        setNewAppForm({
+                                          ...newAppForm,
+                                          optionIds: [
+                                            ...newAppForm.optionIds.filter(
+                                              (id) => !groupOptionIds.has(id),
+                                            ),
+                                            event.target.value,
+                                          ],
+                                        });
+                                      }}
+                                      className="mt-1 w-full rounded-xl border bg-white px-3 py-2 text-xs outline-none focus:border-brand-purple"
+                                    >
+                                      {groupOptions.map((option: any) => (
+                                        <option key={option.id} value={option.id}>
+                                          {option.name}
+                                          {option.priceDeltaAgorot
+                                            ? ` (+₪${option.priceDeltaAgorot / 100})`
+                                            : ""}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </label>
+                                );
+                              });
+                            })()}
                           </div>
                         )}
 
@@ -1926,7 +1775,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                         <div className="space-y-1">
                           <label className="text-[10px] font-bold text-gray-500 block">שעה:</label>
                           <input 
-                            type="text" 
+                            type="time"
                             required 
                             placeholder="HH:MM"
                             value={newAppForm.time}
@@ -1991,12 +1840,105 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                 </div>
               )}
 
+              {rescheduleTarget && (
+                <div
+                  className="admin-modal-backdrop fixed inset-0 z-[999] flex items-center justify-center bg-gray-900/60 p-4 backdrop-blur-xs"
+                  dir="rtl"
+                >
+                  <div className="admin-modal w-full max-w-md space-y-5 rounded-3xl border border-gray-150 bg-white p-6 text-right shadow-2xl animate-scale-up">
+                    <div className="flex items-start justify-between gap-4 border-b pb-4">
+                      <button
+                        type="button"
+                        onClick={closeRescheduleModal}
+                        disabled={rescheduleSaving}
+                        className="rounded-lg p-1 text-gray-400 transition-colors hover:bg-gray-100 hover:text-gray-650 disabled:cursor-not-allowed disabled:opacity-50"
+                        aria-label="סגור שינוי מועד"
+                      >
+                        <X className="h-5 w-5" />
+                      </button>
+                      <div>
+                        <h4 className="text-base font-extrabold text-brand-purple">
+                          שינוי מועד תור
+                        </h4>
+                        <p className="mt-1 text-xs text-gray-500">
+                          {rescheduleTarget.customerName} · {rescheduleTarget.serviceName}
+                        </p>
+                      </div>
+                    </div>
+
+                    {rescheduleError && (
+                      <div
+                        className="rounded-xl border border-rose-100 bg-rose-50 p-3 text-center text-xs font-bold text-rose-800"
+                        role="alert"
+                      >
+                        {rescheduleError}
+                      </div>
+                    )}
+
+                    <form onSubmit={handleRescheduleSubmit} className="space-y-4">
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <label className="space-y-1 text-[10px] font-bold text-gray-500">
+                          <span className="block">תאריך חדש</span>
+                          <input
+                            type="date"
+                            name="date"
+                            required
+                            value={rescheduleForm.date}
+                            onChange={(event) =>
+                              setRescheduleForm((current) => ({
+                                ...current,
+                                date: event.target.value,
+                              }))
+                            }
+                            className="w-full rounded-xl border px-3 py-2 text-xs outline-none focus:border-brand-purple"
+                          />
+                        </label>
+                        <label className="space-y-1 text-[10px] font-bold text-gray-500">
+                          <span className="block">שעה חדשה</span>
+                          <input
+                            type="time"
+                            name="time"
+                            required
+                            value={rescheduleForm.time}
+                            onChange={(event) =>
+                              setRescheduleForm((current) => ({
+                                ...current,
+                                time: event.target.value,
+                              }))
+                            }
+                            className="w-full rounded-xl border px-3 py-2 text-left font-mono text-xs outline-none focus:border-brand-purple"
+                          />
+                        </label>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 border-t border-gray-100 pt-4">
+                        <button
+                          type="submit"
+                          disabled={rescheduleSaving}
+                          className="rounded-xl bg-brand-purple px-5 py-2.5 text-xs font-bold text-white transition-colors hover:bg-brand-purple-hover disabled:cursor-wait disabled:opacity-60"
+                        >
+                          {rescheduleSaving ? "שומר מועד..." : "שמור מועד חדש"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={closeRescheduleModal}
+                          disabled={rescheduleSaving}
+                          className="rounded-xl bg-gray-100 px-5 py-2.5 text-xs font-bold text-gray-700 transition-colors hover:bg-gray-200 disabled:opacity-50"
+                        >
+                          ביטול
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                </div>
+              )}
+
               {/* Weekly Agenda Grid Display for calendar */}
-              <div className="bg-white border border-gray-150 rounded-3xl p-6 shadow-2xs overflow-x-auto" dir="ltr">
+              <div className="admin-calendar__grid bg-white border border-gray-150 rounded-3xl p-6 shadow-2xs overflow-x-auto" dir="ltr">
                 <div className="min-w-[800px] space-y-2">
                   
                   {/* Grid Header */}
-                  <div className="grid grid-cols-6 border-b border-gray-200 pb-3 bg-gray-50/60 rounded-t-2xl">
+                  <div className="admin-calendar__header grid grid-cols-6 border-b border-gray-200 pb-3 bg-gray-50/60 rounded-t-2xl">
                     <div className="col-span-1 text-center font-black text-xs text-gray-500 flex items-center justify-center py-2.5">
                       שעה / יום
                     </div>
@@ -2019,10 +1961,10 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                       "17:00", "17:30", "18:00", "18:30"
                     ].map((timeSlot) => {
                       return (
-                        <div key={timeSlot} className="grid grid-cols-6 items-stretch group hover:bg-gray-50/30">
+                        <div key={timeSlot} className="admin-calendar__row grid grid-cols-6 items-stretch group hover:bg-gray-50/30">
                           
                           {/* Time Axis Column */}
-                          <div className="col-span-1 text-center flex items-center justify-center font-mono text-xs font-black text-brand-purple bg-brand-purple/[0.02] border-l border-gray-150 py-3 select-none">
+                          <div className="admin-calendar__time col-span-1 text-center flex items-center justify-center font-mono text-xs font-black text-brand-purple bg-brand-purple/[0.02] border-l border-gray-150 py-3 select-none">
                             {timeSlot}
                           </div>
 
@@ -2055,17 +1997,30 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                               }
 
                               return (
-                                <div key={day.dateStr + timeSlot} className="col-span-1 p-1.5 border-l border-gray-100 flex flex-col justify-between min-h-[90px]">
-                                  <div className={`p-2.5 rounded-xl border flex flex-col gap-1.5 text-right h-full shadow-3xs hover:shadow-2xs transition-all ${cardBg}`}>
+                                <div key={day.dateStr + timeSlot} className="admin-calendar__cell col-span-1 p-1.5 border-l border-gray-100 flex flex-col justify-between min-h-[90px]">
+                                  <div className={`admin-calendar__appointment p-2.5 rounded-xl border flex flex-col gap-1.5 text-right h-full shadow-3xs hover:shadow-2xs transition-all ${cardBg}`}>
                                     <div className="flex justify-between items-start gap-1">
-                                      <button
-                                        onClick={() => handleDeleteAppointment(app.id)}
-                                        className="text-gray-400 hover:text-rose-600 transition-colors p-0.5 rounded cursor-pointer shrink-0"
-                                        title="בטל / מחק תור"
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
-                                      
+                                      <div className="flex shrink-0 items-center gap-0.5">
+                                        <button
+                                          onClick={() => handleDeleteAppointment(app.id)}
+                                          className="rounded p-0.5 text-gray-400 transition-colors hover:text-rose-600"
+                                          title="בטל / מחק תור"
+                                          aria-label={`בטל תור של ${app.customerName}`}
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </button>
+                                        {!app.isDummy && (
+                                          <button
+                                            onClick={() => openRescheduleModal(app)}
+                                            className="rounded p-0.5 text-gray-400 transition-colors hover:text-brand-purple"
+                                            title="שינוי מועד תור"
+                                            aria-label={`שינוי מועד תור של ${app.customerName}`}
+                                          >
+                                            <CalendarClock className="h-3.5 w-3.5" />
+                                          </button>
+                                        )}
+                                      </div>
+
                                       <div className="space-y-0.5 flex-1 min-w-0">
                                         <div className="flex flex-row items-center justify-start gap-1">
                                           <h5 className="font-extrabold text-xs text-gray-900 truncate leading-none">
@@ -2122,8 +2077,8 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                               else if (app.status === "completed") borderAccent = "border-blue-200 bg-blue-50/10 text-blue-600/80";
 
                               return (
-                                <div key={day.dateStr + timeSlot} className="col-span-1 p-1.5 border-l border-gray-100 flex flex-col justify-center min-h-[90px]">
-                                  <div className={`h-full border border-dashed rounded-xl flex items-center justify-center text-[10px] font-bold ${borderAccent}`}>
+                                <div key={day.dateStr + timeSlot} className="admin-calendar__cell col-span-1 p-1.5 border-l border-gray-100 flex flex-col justify-center min-h-[90px]">
+                                  <div className={`admin-calendar__continuation h-full border border-dashed rounded-xl flex items-center justify-center text-[10px] font-bold ${borderAccent}`}>
                                     <span>↕ המשך שירות</span>
                                   </div>
                                 </div>
@@ -2132,11 +2087,11 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
 
                             // Empty / Free slot
                             return (
-                              <div key={day.dateStr + timeSlot} className="col-span-1 p-1.5 border-l border-gray-100 flex flex-col justify-stretch min-h-[90px]">
+                              <div key={day.dateStr + timeSlot} className="admin-calendar__cell col-span-1 p-1.5 border-l border-gray-100 flex flex-col justify-stretch min-h-[90px]">
                                 <button
                                   type="button"
                                   onClick={() => handleEmptySlotClick(day.dateStr, timeSlot)}
-                                  className="w-full h-full border border-dashed border-gray-200 hover:border-brand-purple hover:bg-brand-purple/5 rounded-xl flex flex-col items-center justify-center text-gray-400 hover:text-brand-purple transition-all group/cell py-4 cursor-pointer gap-1"
+                                  className="admin-calendar__empty-slot w-full h-full border border-dashed border-gray-200 hover:border-brand-purple hover:bg-brand-purple/5 rounded-xl flex flex-col items-center justify-center text-gray-400 hover:text-brand-purple transition-all group/cell py-4 cursor-pointer gap-1"
                                 >
                                   <UserPlus className="w-4 h-4 opacity-40 group-hover/cell:opacity-100 transition-opacity" />
                                   <span className="text-[10px] font-bold opacity-70 group-hover/cell:opacity-100 transition-opacity">+ קבע תור</span>
@@ -2158,38 +2113,42 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
 
           {/* TAB 3: CUSTOMERS PAGE */}
           {activeTab === "customers" && (
-            <div className="space-y-6">
+            <div className="admin-customers space-y-6">
               
               {/* Header Search Filter component */}
-              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-gray-50 p-4 rounded-2xl border border-gray-200">
-                <div className="flex flex-wrap gap-2 w-full md:w-auto">
-                  <button 
+              <div className="admin-customer-toolbar flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-gray-50 p-4 rounded-2xl border border-gray-200">
+                <div className="admin-customer-filters flex flex-wrap gap-2 w-full md:w-auto" role="group" aria-label="סינון לקוחות">
+                  <button
                     onClick={() => setCustomerFilter("all")}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all duration-300 ${
+                    aria-pressed={customerFilter === "all"}
+                    className={`admin-customer-filter px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all duration-300 ${
                       customerFilter === "all" ? "bg-brand-purple text-white shadow-xs" : "bg-white border hover:bg-gray-100 text-gray-650"
                     }`}
                   >
                     כל הלקוחות ({customers.length})
                   </button>
-                  <button 
+                  <button
                     onClick={() => setCustomerFilter("vip")}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all duration-300 ${
+                    aria-pressed={customerFilter === "vip"}
+                    className={`admin-customer-filter px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all duration-300 ${
                       customerFilter === "vip" ? "bg-amber-500 text-white shadow-xs" : "bg-white border hover:bg-gray-100 text-gray-650"
                     }`}
                   >
                     לקוחות VIP 👑
                   </button>
-                  <button 
+                  <button
                     onClick={() => setCustomerFilter("new")}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all duration-300 ${
+                    aria-pressed={customerFilter === "new"}
+                    className={`admin-customer-filter px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all duration-300 ${
                       customerFilter === "new" ? "bg-pink-500 text-white shadow-xs" : "bg-white border hover:bg-gray-100 text-gray-650"
                     }`}
                   >
                     הצטרפו החודש 🆕
                   </button>
-                  <button 
+                  <button
                     onClick={() => setCustomerFilter("duplicate")}
-                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all duration-300 flex flex-row items-center justify-start gap-1 ${
+                    aria-pressed={customerFilter === "duplicate"}
+                    className={`admin-customer-filter px-3.5 py-1.5 rounded-xl text-xs font-bold cursor-pointer transition-all duration-300 flex flex-row items-center justify-start gap-1 ${
                       customerFilter === "duplicate" ? "bg-rose-500 text-white shadow-xs" : "bg-white border hover:bg-gray-100 text-gray-650"
                     }`}
                   >
@@ -2268,7 +2227,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                   </div>
                 </div>
 
-                <div className="w-full md:w-72">
+                <div className="admin-customer-search w-full md:w-72">
                   <input 
                     type="text" 
                     placeholder="חיפוש לקוח לפי שם או מספר טלפון..."
@@ -2382,7 +2341,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
 
           {/* TAB 4: PRICING & SERVICES VIEW */}
           {activeTab === "services" && (
-            <div className="bg-white border border-gray-150 rounded-3xl p-6 shadow-2xs space-y-6">
+            <div className="admin-services bg-white border border-gray-150 rounded-3xl p-6 shadow-2xs space-y-6">
               <div className="border-b pb-4 flex justify-between items-center gap-4">
                 <div>
                   <h3 className="font-extrabold text-[#111827] text-base">ניהול קטלוג / תפריט שירותי יופי</h3>
@@ -2474,28 +2433,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                     <div className="p-6 border border-dashed border-rose-200 bg-rose-50/20 rounded-2xl text-center text-xs text-rose-600 font-black flex flex-col items-center justify-center gap-2">
                       <span>קטגוריית גברים נמחקה עבור עובד זה! לקוחות לא ייראו שירותי גברים עבורו ביומן.</span>
                       <button
-                        onClick={async () => {
-                          try {
-                            const res = await fetch("/api/services", {
-                              method: "POST",
-                              headers: { "Content-Type": "application/json" },
-                              body: JSON.stringify({
-                                staffId: selectedServicesStaffId,
-                                category: "male",
-                                name: "תספורת מבוגר",
-                                price: "100",
-                                duration: "30"
-                              })
-                            });
-                            if (res.ok) {
-                              setServiceSuccess("קטגוריית גברים שוחזרה בהצלחה!");
-                              setTimeout(() => setServiceSuccess(""), 3000);
-                              await fetchDashboardData();
-                            }
-                          } catch (err) {
-                            console.error(err);
-                          }
-                        }}
+                        onClick={() => handleRestoreCategory("male")}
                         className="px-3 py-1 bg-white border border-rose-300 hover:bg-rose-50 text-rose-600 text-[10px] font-bold rounded-lg cursor-pointer transition-all"
                       >
                         שחזר קטגוריית גברים 🔄
@@ -2567,28 +2505,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                     <div className="p-6 border border-dashed border-rose-200 bg-rose-50/20 rounded-2xl text-center text-xs text-rose-600 font-black flex flex-col items-center justify-center gap-2">
                       <span>קטגוריית נשים נמחקה עבור עובד זה! לקוחות לא ייראו שירותי נשים עבורו ביומן.</span>
                       <button
-                        onClick={async () => {
-                          try {
-                            const res = await fetch("/api/services", {
-                              method: "POST",
-                              headers: { "Content-Type": "application/json" },
-                              body: JSON.stringify({
-                                staffId: selectedServicesStaffId,
-                                category: "female",
-                                name: "תספורת ועיצוב קצוות",
-                                price: "180",
-                                duration: "50"
-                              })
-                            });
-                            if (res.ok) {
-                              setServiceSuccess("קטגוריית נשים שוחזרה בהצלחה!");
-                              setTimeout(() => setServiceSuccess(""), 3000);
-                              await fetchDashboardData();
-                            }
-                          } catch (err) {
-                            console.error(err);
-                          }
-                        }}
+                        onClick={() => handleRestoreCategory("female")}
                         className="px-3 py-1 bg-white border border-rose-300 hover:bg-rose-50 text-rose-600 text-[10px] font-bold rounded-lg cursor-pointer transition-all"
                       >
                         שחזר קטגוריית נשים 🔄
@@ -2643,7 +2560,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
 
           {/* TAB 5: STAFF & CREW */}
           {activeTab === "staff" && (
-            <div className="bg-white border border-gray-150 rounded-3xl p-6 shadow-2xs space-y-4">
+            <div className="admin-staff bg-white border border-gray-150 rounded-3xl p-6 shadow-2xs space-y-4">
               <div className="border-b pb-4 mb-4 flex justify-between items-center">
                 <h3 className="font-extrabold text-[#111827] text-base">צוות מעצבי השיער של הסלון</h3>
                 <span className="text-xs text-gray-400">בקרת הרשאות וקוד גישה</span>
@@ -2677,28 +2594,10 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                             />
                           </div>
                           
-                          <div className="space-y-1">
-                            <label className="text-[10px] font-bold text-gray-500 block text-right">תפקיד והרשאה:</label>
-                            <select
-                              value={editingStaffForm.role}
-                              onChange={(e) => setEditingStaffForm({ ...editingStaffForm, role: e.target.value })}
-                              className="w-full px-2.5 py-1.5 border border-gray-200 rounded-xl text-xs text-right outline-none bg-white focus:border-brand-purple cursor-pointer font-bold"
-                            >
-                              <option value="staff">ספר צוות (סנדבוקס)</option>
-                              <option value="admin">מנהל (גישה מלאה)</option>
-                              <option value="SUPER_ADMIN">מנהל מערכת ראשי (SUPER_ADMIN)</option>
-                            </select>
-                          </div>
-
-                          <div className="space-y-1">
-                            <label className="text-[10px] font-bold text-gray-500 block text-right">קוד גישה סודי:</label>
-                            <input
-                              type="text"
-                              value={editingStaffForm.accessCode}
-                              onChange={(e) => setEditingStaffForm({ ...editingStaffForm, accessCode: e.target.value })}
-                              className="w-full px-2.5 py-1.5 border border-gray-200 rounded-xl text-xs text-right font-mono outline-none focus:border-brand-purple"
-                            />
-                          </div>
+                          <p className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-[11px] leading-relaxed text-gray-500">
+                            שינוי שם העובד אינו משנה הרשאה. ההרשאות נקבעות בחשבון Supabase המאומת;
+                            קוד PIN, אם העובד בוחר להגדיר אותו, נשמר כ־hash ואינו מוצג למנהלים.
+                          </p>
 
                           <div className="flex justify-end gap-2 pt-2">
                             <button
@@ -2728,7 +2627,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                                 )}
                                 {member.role === "SUPER_ADMIN" && (
                                   <span className="px-1.5 py-0.5 bg-amber-500 text-white text-[8px] font-black rounded border border-amber-600">
-                                    SUPER_ADMIN
+                                    בעל העסק
                                   </span>
                                 )}
                               </h4>
@@ -2737,9 +2636,8 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                             <Shield className="w-8 h-8 text-brand-purple/20" />
                           </div>
 
-                          <div className="mt-6 pt-4 border-t border-gray-100 flex items-center justify-between text-xs">
-                            <span className="text-gray-500">קוד גישה סודי ליומן אדמין:</span>
-                            <strong className="font-mono text-brand-purple text-sm tracking-widest">{member.accessCode}</strong>
+                          <div className="mt-6 pt-4 border-t border-gray-100 text-xs text-gray-500">
+                            הכניסה מתבצעת באמצעות חשבון מאומת. קודי PIN אינם נחשפים בממשק.
                           </div>
 
                           {authorizedUser?.role === "SUPER_ADMIN" && (
@@ -2750,7 +2648,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                               >
                                 ערוך פרטים 📝
                               </button>
-                              {member.id !== "super_master" && member.id !== "matan" && (
+                              {member.id !== authenticatedStaffId && (
                                 <button
                                   onClick={() => handleDeleteStaffMember(member.id, member.name)}
                                   className="px-3 py-1.5 border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold rounded-xl cursor-pointer transition-colors"
@@ -2771,7 +2669,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
 
           {/* TAB 6: REPORTS & CHARTS */}
           {activeTab === "reports" && (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+            <div className="admin-reports grid grid-cols-1 md:grid-cols-2 gap-8">
               
               {/* Service Categories visual share and pie simulation */}
               <div className="bg-white border border-gray-150 rounded-3xl p-6 shadow-2xs text-right">
@@ -2846,7 +2744,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
 
           {/* TAB 7: SETTINGS */}
           {activeTab === "settings" && (
-            <div className="bg-white border border-gray-150 rounded-3xl p-6 shadow-2xs text-right" dir="rtl">
+            <div className="admin-settings bg-white border border-gray-150 rounded-3xl p-6 shadow-2xs text-right" dir="rtl">
               <div className="border-b pb-4 mb-5 flex justify-between items-center">
                 <div>
                   <h3 className="font-extrabold text-[#111827] text-base">הגדרות מערכת "מאסטר-תור"</h3>
@@ -2860,7 +2758,11 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                   
                   {/* Dynamic Staff Working Hours Configurator */}
                   {(() => {
-                    const targetHoursStaffId = selectedHoursStaffId || (authorizedUser?.role === "SUPER_ADMIN" ? "matan" : authorizedUser?.id) || "matan";
+                    const targetHoursStaffId =
+                      selectedHoursStaffId ||
+                      authenticatedStaffId ||
+                      staff[0]?.id ||
+                      "";
                     const defaultHours = [
                       { dayIndex: 0, dayName: "ראשון", enabled: true, startTime: "09:00", endTime: "18:00" },
                       { dayIndex: 1, dayName: "שני", enabled: true, startTime: "09:00", endTime: "18:00" },
@@ -2880,11 +2782,12 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                     }
 
                     return (
-                      <div className="p-5 border rounded-2xl bg-gray-50/30 text-right space-y-4">
+                      <div className="admin-working-hours-card p-5 border rounded-2xl bg-gray-50/30 text-right space-y-4">
                         <div className="flex justify-between items-center pb-2 border-b border-gray-200 gap-4">
                           <h4 className="font-bold text-xs text-brand-purple flex items-center gap-2">
                             <Clock className="w-4 h-4" />
                             <span>ניהול שעות פעילות אישיות</span>
+                            <small className="admin-frontend-badge">תצוגת Frontend</small>
                           </h4>
                           
                           {/* Shop Owner Overhead Dropdown */}
@@ -2957,28 +2860,29 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                   })()}
 
                   {/* WhatsApp Connection */}
-                  <div className="p-5 border rounded-2xl space-y-3 bg-gray-50/30">
-                    <h4 className="font-bold text-xs text-emerald-600 flex flex-row items-center justify-start gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                  <div className="admin-integration-empty p-5 border rounded-2xl space-y-3 bg-gray-50/30">
+                    <h4 className="font-bold text-xs flex flex-row items-center justify-start gap-2">
+                      <AlertTriangle className="w-4 h-4" />
                       <span>התראות WhatsApp</span>
                     </h4>
-                    <div className="text-xs space-y-1 text-gray-655">
-                      <p className="font-medium text-emerald-700">✓ חיבור API פעיל (Sandbox)</p>
-                      <p className="text-[10px] text-gray-400 mt-1 leading-relaxed">
-                        שליחת הודעת אישור אוטומטית בעת רישום תור ב-Booking Wizard והתראה על רשימות המתנה.
+                    <div className="admin-integration-empty__body">
+                      <strong>החיבור עדיין לא הוגדר</strong>
+                      <p>
+                        החיבור לספק הודעות נדחה לשלב הבא. שום מפתח ספק אינו נשמר או נשלח מה־Frontend.
                       </p>
+                      <button type="button" disabled>הגדרת חיבור תתווסף בבקאנד</button>
                     </div>
                   </div>
                 </div>
 
-                {/* Staff Access Control Settings */}
-                <div className="p-5 border border-gray-150 rounded-2xl space-y-4">
+                  {/* Staff Access Control Settings */}
+                  <div className="p-5 border border-gray-150 rounded-2xl space-y-4">
                   <h4 className="font-bold text-xs text-gray-900 flex flex-row items-center justify-start gap-2">
                     <Shield className="w-4 h-4 text-brand-purple" />
-                    <span>בקרת הרשאות וקודים סודיים</span>
+                    <span>בקרת הרשאות וחשבונות צוות</span>
                   </h4>
                   <p className="text-xs text-gray-500 leading-relaxed">
-                    מערכת "מאסטר-תור" פועלת בשיטת כניסת צוות מאובטחת. כל עובד מקבל קוד גישה המגביל את פעילותו בהתאם לדרגתו:
+                    ההרשאות נאכפות ב־Supabase באמצעות Session ו־RLS. מנהל אינו יכול לצפות בסיסמאות או בקודי PIN של עובדים.
                   </p>
                   <div className="space-y-2 text-xs">
                     {staff.map((member) => (
@@ -2989,14 +2893,14 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                             {member.role === "admin" ? "גישה מלאה לכל המסכים וה-KPIs במערכת" : "צפייה בתורים שלו בלבד, ללא גישה לקבצי לקוחות, תעריפים או דוחות"}
                           </span>
                         </div>
-                        <span className="font-mono text-brand-purple font-bold">{(authorizedUser?.id === "matan" || authorizedUser?.role === "SUPER_ADMIN") ? member.accessCode : "••••••"}</span>
+                        <span className="font-semibold text-emerald-700">Supabase Auth</span>
                       </div>
                     ))}
                   </div>
                 </div>
 
                 {/* Owner Exclusive: Staff User Creation & Management Form */}
-                {(authorizedUser.id === "matan" || authorizedUser?.role === "SUPER_ADMIN") && (
+                {authorizedUser?.role === "SUPER_ADMIN" && (
                   <div className="p-6 border border-brand-purple/20 bg-brand-purple/[0.01] rounded-3xl space-y-5">
                     <div className="flex flex-row items-center justify-between pb-3 border-b border-brand-purple/10">
                       <div className="flex flex-row items-center gap-2">
@@ -3022,7 +2926,7 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                     {addStaffStep === 1 ? (
                       <div className="space-y-4">
                         <p className="text-xs text-gray-500 leading-relaxed">
-                          שלב 1: הזן את פרטי הזיהוי הבסיסיים של איש הצוות החדש, קבע את קוד הגישה האישי שלו למערכת ותפקידו.
+                          שלב 1: הזן שם, כתובת אימייל ותפקיד. המערכת תשלח הזמנה מאובטחת לחשבון העובד.
                         </p>
                         
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -3050,13 +2954,14 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                           </div>
 
                           <div className="space-y-1 text-right">
-                            <label className="text-[11px] font-black text-gray-700">קוד גישה סודי (אישי לכניסה):</label>
+                            <label className="text-[11px] font-black text-gray-700">אימייל להזמנה:</label>
                             <input
-                              type="text"
-                              placeholder="4-6 ספרות, למשל: 456123"
-                              value={newUserForm.accessCode}
-                              onChange={(e) => setNewUserForm({ ...newUserForm, accessCode: e.target.value.replace(/\D/g, "") })}
-                              className="w-full px-3 py-2 border rounded-xl text-xs font-mono text-left bg-white focus:border-brand-purple outline-none font-bold"
+                              type="email"
+                              dir="ltr"
+                              placeholder="staff@example.com"
+                              value={newUserForm.email}
+                              onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })}
+                              className="w-full px-3 py-2 border rounded-xl text-xs text-left bg-white focus:border-brand-purple outline-none font-bold"
                             />
                           </div>
                         </div>
@@ -3065,12 +2970,12 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                           <button
                             type="button"
                             onClick={() => {
-                              if (!newUserForm.name.trim() || !newUserForm.accessCode.trim()) {
+                              if (!newUserForm.name.trim() || !newUserForm.email.trim()) {
                                 setUserFormError("נא למלא את כל שדות העובד להמשך!");
                                 return;
                               }
-                              if (newUserForm.accessCode.trim().length < 4) {
-                                setUserFormError("קוד הגישה חייב להיות לפחות 4 ספרות!");
+                              if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newUserForm.email.trim())) {
+                                setUserFormError("נא להזין כתובת אימייל תקינה.");
                                 return;
                               }
                               setUserFormError("");
@@ -3377,29 +3282,31 @@ export default function Dashboard({ userEmail, userRole }: DashboardProps = {}) 
                                     desc: s.desc || "אין תיאור נוסף"
                                   }));
 
-                                const payload = {
+                                await inviteStaff({
                                   name: newUserForm.name,
-                                  role: newUserForm.role,
-                                  accessCode: newUserForm.accessCode,
-                                  services: {
-                                    maleServices: activeMale,
-                                    femaleServiceTypesList: activeFemale,
-                                    combinedServices: [],
-                                    categories: wizardCategories
-                                  }
-                                };
-
-                                const response = await fetch("/api/admin/staff", {
-                                  method: "POST",
-                                  headers: { "Content-Type": "application/json" },
-                                  body: JSON.stringify(payload),
+                                  email: newUserForm.email,
+                                  role: newUserForm.role === "admin" ? "manager" : "staff",
+                                  services: [
+                                    ...activeMale.map((service) => ({
+                                      category: "male" as const,
+                                      name: service.name,
+                                      priceAgorot: service.price * 100,
+                                      durationMinutes: service.duration,
+                                      description: service.desc,
+                                    })),
+                                    ...activeFemale.map((service) => ({
+                                      category: "female" as const,
+                                      name: service.name,
+                                      priceAgorot: service.priceBase * 100,
+                                      durationMinutes: service.durationBase,
+                                      description: service.desc,
+                                    })),
+                                  ],
                                 });
-                                const data = await response.json();
-                                if (!response.ok) {
-                                  throw new Error(data.error || "שגיאה ביצירת העובד");
-                                }
-                                setUserFormSuccess(`העובד "${newUserForm.name}" נוסף למערכת בהצלחה עם הגדרת קטלוג מותאם אישית!`);
-                                setNewUserForm({ name: "", role: "staff", accessCode: "" });
+                                setUserFormSuccess(
+                                  `העובד "${newUserForm.name}" נוסף ונשלחה הזמנה מאובטחת ל־${newUserForm.email}.`,
+                                );
+                                setNewUserForm({ name: "", email: "", role: "staff" });
                                 setAddStaffStep(1);
                                 setWizardMaleServices([]);
                                 setWizardFemaleServices([]);

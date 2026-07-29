@@ -1,23 +1,45 @@
 import React, { useState } from "react";
-import StepStaff, { stylists } from "./steps/StepStaff";
+import StepStaff from "./steps/StepStaff";
 import StepGender from "./steps/StepGender";
 import StepService, { ServiceSelection } from "./steps/StepService";
 import StepDateTime from "./steps/StepDateTime";
 import StepDetails from "./steps/StepDetails";
 import StepSuccess from "./steps/StepSuccess";
 import FAQ from "./components/FAQ";
-import { sendWhatsAppMessage } from "../../lib/api";
+import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
+import { faArrowRightFromBracket } from "@fortawesome/free-solid-svg-icons";
+import { Button } from "../../components/ui/button";
+import { getBookingCatalog, getLegacyServicesForStaff } from "../../services/catalog";
+import {
+  appointmentStartFromLocal,
+  createAppointment,
+} from "../../services/appointments";
+import { getPublicErrorMessage } from "../../services/errors";
+import {
+  MASTER_TOR_BRANCH_ID,
+  MASTER_TOR_BUSINESS_ID,
+} from "../../lib/constants";
 
 interface BookingWizardProps {
   onBackToAuth?: () => void;
+  onActivityChange?: (active: boolean) => void;
   userEmail?: string;
+  bookingMode: "authenticated" | "guest";
+  initialFullName?: string;
   key?: string;
 }
 
-export default function BookingWizard({ onBackToAuth, userEmail }: BookingWizardProps) {
+export default function BookingWizard({
+  onBackToAuth,
+  onActivityChange,
+  userEmail,
+  bookingMode,
+  initialFullName = "",
+}: BookingWizardProps) {
+  const hasMounted = React.useRef(false);
   // Wizard States
   const [step, setStep] = useState<number>(1);
-  const [selectedStylist, setSelectedStylist] = useState<string>("matan");
+  const [selectedStylist, setSelectedStylist] = useState<string>("");
   const [gender, setGender] = useState<"male" | "female" | "">("");
   
   // Service selections
@@ -33,21 +55,55 @@ export default function BookingWizard({ onBackToAuth, userEmail }: BookingWizard
 
   // Dynamic Stylist state
   const [stylistsList, setStylistsList] = useState<any[]>([]);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [catalogDetails, setCatalogDetails] = useState<any | null>(null);
+  const [createdAppointment, setCreatedAppointment] = useState<any | null>(null);
 
   React.useEffect(() => {
-    fetch("/api/staff")
-      .then((res) => res.json())
-      .then((data) => {
-        if (Array.isArray(data)) {
-          setStylistsList(data);
-        }
+    getBookingCatalog()
+      .then((catalog) => {
+        setCatalogDetails(catalog);
+        setStylistsList(
+          catalog.staff.map((staff) => ({
+            id: staff.id,
+            name: staff.name,
+            bio: staff.bio,
+            avatarUrl: staff.avatarUrl,
+            serviceIds: catalog.staffServiceIds[staff.id] || [],
+          })),
+        );
       })
-      .catch((err) => console.error("Error fetching dynamic staff in BookingWizard:", err));
+      .catch((err) => {
+        console.error("Error fetching staff catalog:", err);
+        setBookingStatus("error");
+        setErrorMessage(getPublicErrorMessage(err, "לא הצלחנו לטעון את צוות המספרה."));
+      })
+      .finally(() => setCatalogLoading(false));
   }, []);
 
   React.useEffect(() => {
-    fetch(`/api/services?staffId=${selectedStylist}`)
-      .then((res) => res.json())
+    if (stylistsList.length === 0) return;
+
+    const selectableStylists = stylistsList;
+    if (selectableStylists.some((stylist) => stylist.id === selectedStylist)) return;
+
+    const fallbackStylist = selectableStylists[0];
+    if (!fallbackStylist) return;
+
+    setSelectedStylist(fallbackStylist.id);
+    setGender("");
+    setSelectedService(null);
+    setFemaleServiceType("");
+    setFemaleHairType("");
+    setFemaleHairLength("");
+    setDate("");
+    setSelectedTime("");
+    setIsWaitlisted(false);
+  }, [stylistsList, selectedStylist]);
+
+  React.useEffect(() => {
+    if (!selectedStylist) return;
+    getLegacyServicesForStaff(selectedStylist)
       .then((data) => {
         if (data.categories) {
           setAvailableCategories(data.categories);
@@ -64,7 +120,7 @@ export default function BookingWizard({ onBackToAuth, userEmail }: BookingWizard
   const [isWaitlisted, setIsWaitlisted] = useState<boolean>(false);
 
   // Client info
-  const [fullName, setFullName] = useState<string>("");
+  const [fullName, setFullName] = useState<string>(initialFullName);
   const [phone, setPhone] = useState<string>("");
 
   // Loading & Error logs
@@ -72,9 +128,27 @@ export default function BookingWizard({ onBackToAuth, userEmail }: BookingWizard
   const [bookingStatus, setBookingStatus] = useState<"idle" | "error">("idle");
   const [errorMessage, setErrorMessage] = useState<string>("");
 
+  React.useEffect(() => {
+    if (!hasMounted.current) {
+      hasMounted.current = true;
+      return;
+    }
+
+    const bookingSection = document.getElementById("booking-flow");
+    if (!bookingSection) return;
+
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const stickyHeaderOffset = window.innerWidth <= 760 ? 80 : 92;
+    const targetTop = bookingSection.getBoundingClientRect().top + window.scrollY - stickyHeaderOffset;
+    window.scrollTo({
+      top: Math.max(0, targetTop),
+      behavior: reduceMotion ? "auto" : "smooth",
+    });
+  }, [step]);
+
   // Calculated info elements
-  const currentStylistName = stylistsList.find(s => s.id === selectedStylist)?.name || 
-    stylists.find(s => s.id === selectedStylist)?.name || "מתן אלון";
+  const currentStylistName =
+    stylistsList.find((stylist) => stylist.id === selectedStylist)?.name || "איש הצוות";
   
   const currentServiceName = selectedService ? selectedService.name : "טיפול שיער מעוצב";
   const currentServicePrice = selectedService ? selectedService.price : "₪150";
@@ -90,22 +164,55 @@ export default function BookingWizard({ onBackToAuth, userEmail }: BookingWizard
   };
 
   const handleNext = () => {
-    setStep((prev) => prev + 1);
+    const canAdvance =
+      (step === 1 && Boolean(selectedStylist)) ||
+      (step === 2 && Boolean(gender)) ||
+      (step === 3 && Boolean(selectedService)) ||
+      (step === 4 && Boolean(date && selectedTime));
+
+    if (!canAdvance) return;
+
+    onActivityChange?.(true);
+    setStep((prev) => Math.min(prev + 1, 5));
   };
 
   const handlePrev = () => {
     if (step > 1) {
+      onActivityChange?.(true);
       setStep((prev) => prev - 1);
     }
   };
 
+  const handleSelectStylist = (stylistId: string) => {
+    if (stylistId === selectedStylist) return;
+
+    setSelectedStylist(stylistId);
+    setGender("");
+    setSelectedService(null);
+    setFemaleServiceType("");
+    setFemaleHairType("");
+    setFemaleHairLength("");
+    setDate("");
+    setSelectedTime("");
+    setIsWaitlisted(false);
+  };
+
   const handleSelectService = (service: ServiceSelection) => {
     setSelectedService(service);
+    setDate("");
+    setSelectedTime("");
+    setIsWaitlisted(false);
   };
 
   const handleSelectTime = (time: string, waitlisted: boolean) => {
     setSelectedTime(time);
     setIsWaitlisted(waitlisted);
+  };
+
+  const handleChangeDate = (nextDate: string) => {
+    setDate(nextDate);
+    setSelectedTime("");
+    setIsWaitlisted(false);
   };
 
   const getFullServiceDescription = () => {
@@ -134,58 +241,49 @@ export default function BookingWizard({ onBackToAuth, userEmail }: BookingWizard
     setLoading(true);
     setBookingStatus("idle");
 
-    const cleanPhone = phone.replace(/[^0-9]/g, "");
-    const parsedPrice = selectedService ? parseInt(selectedService.price.replace(/[^0-9]/g, "")) || 100 : 100;
-    const parsedDuration = selectedService ? parseInt(selectedService.duration.replace(/[^0-9]/g, "")) || 30 : 30;
-
-    const appointmentBody = {
-      fullName,
-      phone: cleanPhone,
-      email: userEmail || `${cleanPhone}@tori.co.il`,
-      staffId: selectedStylist,
-      serviceId: selectedService?.id || "custom",
-      serviceName: getFullServiceDescription(),
-      price: parsedPrice,
-      duration: parsedDuration,
-      date: date,
-      time: selectedTime,
-      isWaitlist: !!isWaitlisted
-    };
-
     try {
-      // 1. Send appointment payload to the backend
-      const response = await fetch("/api/appointments", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
+      if (!selectedService) throw new Error("invalid_service_options");
+      const result = await createAppointment(
+        {
+          businessId: MASTER_TOR_BUSINESS_ID,
+          branchId: MASTER_TOR_BRANCH_ID,
+          staffId: selectedStylist,
+          serviceId: selectedService.id,
+          optionIds: selectedService.optionIds || [],
+          startsAt: appointmentStartFromLocal(date, selectedTime),
+          fullName,
+          phone,
+          email: userEmail || undefined,
         },
-        body: JSON.stringify(appointmentBody)
+        bookingMode,
+      ) as any;
+      setCreatedAppointment({
+        id: result.id,
+        businessId: result.businessId || MASTER_TOR_BUSINESS_ID,
+        branchId: result.branchId || MASTER_TOR_BRANCH_ID,
+        staffId: result.staffId || selectedStylist,
+        staffName: currentStylistName,
+        serviceId: result.serviceId || selectedService.id,
+        serviceName: selectedService.name,
+        customerId: result.customerId || "",
+        customerName: result.customerName || fullName,
+        customerPhone: result.customerPhone || phone,
+        customerEmail: userEmail || undefined,
+        startsAt: result.startsAt,
+        endsAt: result.endsAt,
+        priceAgorot: result.priceAgorot,
+        durationMinutes: result.durationMinutes,
+        optionIds: selectedService.optionIds || [],
+        status: result.status || "confirmed",
+        source: bookingMode,
+        createdAt: new Date().toISOString(),
       });
-
-      if (!response.ok) {
-        const errData = await response.json().catch(() => ({ error: "שגיאה בחיבור לשרת" }));
-        setBookingStatus("error");
-        setErrorMessage(errData.error || "נכשל ברישום התור במערכת");
-        setLoading(false);
-        return;
-      }
-
-      // 2. Prep message for WhatsApp and send
-      const formattedDate = date ? date.split("-").reverse().join("/") : new Date().toLocaleDateString("he-IL");
-      const fullServiceDescription = getFullServiceDescription();
-      const cancellationLink = `https://tori.co.il/cancel?phone=${cleanPhone}`;
-      
-      const messageText = isWaitlisted
-        ? `היי ${fullName}, נרשמת בהצלחה לרשימת ההמתנה למספרה של מתן אלון אצל ${currentStylistName} ⏳\n\n📅 בתאריך: ${formattedDate}\n⏰ בשעה: ${selectedTime}\n🛠️ השירות המוזמן: ${fullServiceDescription}\n\nלביטול הבקשה בכל עת:\n${cancellationLink}`
-        : `היי ${fullName}, תורך נקבע בהצלחה למספרה של מתן אלון אצל ${currentStylistName}! 🎉\n\n📅 בתאריך: ${formattedDate}\n⏰ בשעה: ${selectedTime}\n🛠️ השירות המוזמן: ${fullServiceDescription}\n\nלביטול התור בכל עת:\n${cancellationLink}`;
-
-      const isSent = await sendWhatsAppMessage(phone, messageText);
-      // Even if WhatsApp API fails (e.g. green API keys not set / offline), we succeed because DB row was persisted successfully!
       setStep(6);
+      onActivityChange?.(false);
     } catch (err) {
       console.error("Booking submission error:", err);
       setBookingStatus("error");
-      setErrorMessage("אירעה שגיאה בעיבוד ההזמנה וחיבור לשרת");
+      setErrorMessage(getPublicErrorMessage(err, "אירעה שגיאה בשמירת התור."));
     } finally {
       setLoading(false);
     }
@@ -193,7 +291,7 @@ export default function BookingWizard({ onBackToAuth, userEmail }: BookingWizard
 
   const handleFullReset = () => {
     setStep(1);
-    setSelectedStylist("matan");
+    setSelectedStylist(stylistsList[0]?.id || "");
     setGender("");
     setSelectedService(null);
     setFemaleServiceType("");
@@ -206,95 +304,83 @@ export default function BookingWizard({ onBackToAuth, userEmail }: BookingWizard
     setPhone("");
     setBookingStatus("idle");
     setErrorMessage("");
+    setCreatedAppointment(null);
+    onActivityChange?.(false);
   };
 
   return (
-    <div className="w-full max-w-2xl mx-auto p-4 sm:p-6" dir="rtl">
-      
-      {/* Dynamic Upper Progress bar (only hidden on successful confirmation screen) */}
+    <div className={`booking-wizard booking-wizard--step-${step}`} dir="rtl">
       {step < 6 && (
-        <div className="mb-8 bg-white rounded-2xl p-5 border border-[#e5e7eb]/85 shadow-xs">
-          <div className="flex items-center justify-between">
-            {/* Step 1 Indicator */}
-            <div className={`flex flex-col items-center flex-1 relative ${getProgressState() >= 1 ? "text-brand-purple" : "text-gray-400"}`}>
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all duration-300 ${
-                getProgressState() >= 1 ? "bg-brand-purple text-white shadow-xs font-black" : "bg-gray-100 text-gray-500"
-              }`}>
-                1
+        <div className="booking-progress" aria-label={`שלב ${step} מתוך 5`}>
+          {[1, 2, 3].map((progressStep) => {
+            const labels = ["1. שירות", "2. תאריך ושעה", "3. פרטים"];
+            const isComplete = getProgressState() >= progressStep;
+            const isCurrent = getProgressState() === progressStep;
+
+            return (
+              <div
+                key={progressStep}
+                className={`${isComplete ? "is-complete" : ""} ${isCurrent ? "is-current" : ""}`}
+                aria-current={isCurrent ? "step" : undefined}
+              >
+                <span className="booking-progress__number">{progressStep}</span>
+                <span>{labels[progressStep - 1]}</span>
               </div>
-              <span className="text-[11px] sm:text-xs font-bold mt-2">1. שירות</span>
-            </div>
-
-            <div className={`h-0.5 flex-1 transition-all duration-300 ${getProgressState() >= 2 ? "bg-brand-purple" : "bg-gray-100"}`} />
-
-            {/* Step 2 Indicator */}
-            <div className={`flex flex-col items-center flex-1 relative ${getProgressState() >= 2 ? "text-brand-purple" : "text-gray-400"}`}>
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all duration-300 ${
-                getProgressState() >= 2 ? "bg-brand-purple text-white shadow-xs font-black" : "bg-gray-100 text-gray-500"
-              }`}>
-                2
-              </div>
-              <span className="text-[11px] sm:text-xs font-bold mt-2">2. תאריך ושעה</span>
-            </div>
-
-            <div className={`h-0.5 flex-1 transition-all duration-300 ${getProgressState() >= 3 ? "bg-brand-purple" : "bg-gray-100"}`} />
-
-            {/* Step 3 Indicator */}
-            <div className={`flex flex-col items-center flex-1 relative ${getProgressState() >= 3 ? "text-brand-purple" : "text-gray-400"}`}>
-              <div className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold transition-all duration-300 ${
-                getProgressState() >= 3 ? "bg-brand-purple text-white shadow-xs font-black" : "bg-gray-100 text-gray-500"
-              }`}>
-                3
-              </div>
-              <span className="text-[11px] sm:text-xs font-bold mt-2">3. פרטים</span>
-            </div>
-          </div>
+            );
+          })}
         </div>
       )}
 
-      {/* Main card viewport wrapper */}
-      <div className="bg-white rounded-3xl shadow-[0_15px_45px_rgba(124,58,237,0.06)] border border-[#e5e7eb]/85 overflow-hidden">
-        
-        {/* Colorful Gradient top banner accent */}
-        <div className="bg-gradient-to-l from-brand-purple to-[#a78bfa] h-2.5 w-full" />
+      {step < 5 && bookingStatus === "error" && errorMessage && (
+        <div
+          role="alert"
+          className="mx-auto mb-5 max-w-3xl rounded-2xl border border-rose-200 bg-rose-50 p-4 text-center text-sm font-semibold text-rose-700"
+        >
+          {errorMessage}
+        </div>
+      )}
 
-        <div className="p-6 sm:p-8">
-          
-          {/* Header Row title */}
-          {step < 6 && (
-            <div className="flex justify-between items-center pb-5 mb-6 border-b border-[#f3f4f6]">
-              <div className="text-right">
-                <span className="text-[10px] uppercase tracking-widest text-[#a78bfa] font-extrabold block">
-                  שלב {step} מתוך 5
-                </span>
-                <h2 className="text-xl sm:text-2xl font-black text-gray-950 mt-0.5">
-                  {step === 1 && "בחירת מעצב שיער"}
-                  {step === 2 && "בחירת מגדר / טיפול"}
-                  {step === 3 && "התאמת שירות סלוני"}
-                  {step === 4 && "קביעת מועד מבוקש"}
-                  {step === 5 && "הזנת פרטים אישיים"}
-                </h2>
-              </div>
-              {onBackToAuth && (
-                <button
-                  onClick={onBackToAuth}
-                  className="text-xs font-bold text-brand-purple hover:text-brand-purple-hover bg-brand-purple/5 px-3 py-1.5 rounded-xl transition-all duration-200 cursor-pointer"
-                >
-                  התנתק
-                </button>
-              )}
+      <div className="booking-screen">
+        {step < 6 && (
+          <header className="booking-screen__header">
+            <div>
+              <span className="eyebrow">שלב {step} מתוך 5</span>
+              <h2>
+                {step === 1 && "בחירת מעצב שיער"}
+                {step === 2 && "בחירת מגדר / טיפול"}
+                {step === 3 && "התאמת שירות סלוני"}
+                {step === 4 && "קביעת מועד מבוקש"}
+                {step === 5 && "הזנת פרטים אישיים"}
+              </h2>
             </div>
-          )}
+            {onBackToAuth && (
+              <Button
+                type="button"
+                onClick={() => {
+                  onActivityChange?.(false);
+                  onBackToAuth();
+                }}
+                variant="ghost"
+                size="sm"
+                className="booking-logout"
+              >
+                <FontAwesomeIcon icon={faArrowRightFromBracket} aria-hidden="true" />
+                <span>התנתק</span>
+              </Button>
+            )}
+          </header>
+        )}
 
-          {/* RENDERING SECTIONS */}
+        <div className="booking-screen__body">
 
           {/* STEP 1: Staff */}
           {step === 1 && (
             <StepStaff
               selectedStylist={selectedStylist}
-              onSelectStylist={setSelectedStylist}
+              onSelectStylist={handleSelectStylist}
               onNext={handleNext}
               stylistsList={stylistsList}
+              loading={catalogLoading}
             />
           )}
 
@@ -339,7 +425,7 @@ export default function BookingWizard({ onBackToAuth, userEmail }: BookingWizard
           {step === 4 && (
             <StepDateTime
               date={date}
-              onChangeDate={setDate}
+              onChangeDate={handleChangeDate}
               selectedTime={selectedTime}
               onSelectTime={handleSelectTime}
               isWaitlisted={isWaitlisted}
@@ -349,9 +435,10 @@ export default function BookingWizard({ onBackToAuth, userEmail }: BookingWizard
               currentServiceName={currentServiceName}
               currentServicePrice={currentServicePrice}
               selectedStylistId={selectedStylist}
-              serviceDuration={selectedService ? (parseInt(selectedService.duration.replace(/[^0-9]/g, "")) || 30) : 30}
+              selectedServiceId={selectedService?.id || ""}
+              selectedOptionIds={selectedService?.optionIds || []}
               stylistsList={stylistsList}
-              onSelectStylist={setSelectedStylist}
+              onSelectStylist={handleSelectStylist}
             />
           )}
 
@@ -388,12 +475,16 @@ export default function BookingWizard({ onBackToAuth, userEmail }: BookingWizard
               currentServiceName={currentServiceName}
               currentServicePrice={currentServicePrice}
               onReset={handleFullReset}
+              appointment={createdAppointment}
+              businessDetails={{
+                businessName: catalogDetails?.business?.name || "מאסטר-תור",
+                address: catalogDetails?.branch?.address || "",
+                phone: catalogDetails?.branch?.phone || "",
+              }}
             />
           )}
 
-          {/* Persistent FAQ shown only for steps 1-5 */}
           {step < 6 && <FAQ />}
-
         </div>
       </div>
     </div>
