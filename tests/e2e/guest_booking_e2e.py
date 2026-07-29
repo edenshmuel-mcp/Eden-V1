@@ -142,9 +142,24 @@ def book_guest(
     page.get_by_label("מספר טלפון לווטסאפ:", exact=True).fill(phone)
     unique_button(page, "אשר ושמור את התור").click()
 
-    page.get_by_role("heading", name="התור נקבע בהצלחה!", exact=True).wait_for(
-        timeout=20_000
-    )
+    try:
+        page.get_by_role("heading", name="התור נקבע בהצלחה!", exact=True).wait_for(
+            timeout=20_000
+        )
+    except PlaywrightTimeoutError:
+        print(
+            json.dumps(
+                {
+                    "bookingFailure": label,
+                    "exchange": booking_exchange,
+                    "visibleText": page.locator("main").inner_text(),
+                    "consoleErrors": console_errors,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        raise
     assert booking_exchange.get("status") == 201, booking_exchange
     payload = booking_exchange.get("response")
     assert isinstance(payload, dict) and payload.get("appointment")
