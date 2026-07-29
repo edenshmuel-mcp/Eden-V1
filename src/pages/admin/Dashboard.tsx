@@ -1446,8 +1446,8 @@ export default function Dashboard({
                                 <Crown className="w-3.5 h-3.5 text-amber-500 fill-amber-500/10" />
                               )}
                             </div>
-                            <p className="text-xs text-gray-500 text-right">{app.serviceName} • עם <strong>{app.staffName}</strong></p>
-                            <p className="text-[10px] text-gray-400 font-mono flex flex-row items-center gap-1 justify-start text-right">
+                            <p className="admin-overview__supporting text-xs text-gray-500 text-right">{app.serviceName} • עם <strong>{app.staffName}</strong></p>
+                            <p className="admin-overview__meta text-[10px] text-gray-400 font-mono flex flex-row items-center gap-1 justify-start text-right">
                               <span>{app.customerPhone}</span>
                               <span>•</span>
                               <span>₪{app.price} ({app.duration} דק׳)</span>
@@ -1513,9 +1513,9 @@ export default function Dashboard({
                           <span className="font-bold text-xs text-brand-purple">{c.fullName}</span>
                           {c.isVip && <Crown className="w-3 h-3 text-amber-500 fill-amber-500" />}
                         </div>
-                        <span className="text-[10px] text-gray-400 block text-right font-mono" dir="rtl">{c.phone}</span>
+                        <span className="admin-overview__meta text-[10px] text-gray-400 block text-right font-mono" dir="rtl">{c.phone}</span>
                       </div>
-                      <span className="text-[9px] text-gray-400 text-right">נרשם: {new Date(c.createdAt).toLocaleDateString("he-IL")}</span>
+                      <span className="admin-overview__date text-[9px] text-gray-400 text-right">נרשם: {new Date(c.createdAt).toLocaleDateString("he-IL")}</span>
                     </div>
                   ))}
                 </div>
@@ -1764,7 +1764,7 @@ export default function Dashboard({
                         )}
 
                         <div className="space-y-1">
-                          <label htmlFor="manual-appointment-date" className="text-[10px] font-bold text-gray-500 block">תאריך:</label>
+                          <label htmlFor="manual-appointment-date" className="text-xs font-bold text-gray-650 block">תאריך:</label>
                           <BrandDatePicker
                             id="manual-appointment-date"
                             required
@@ -1776,7 +1776,7 @@ export default function Dashboard({
                         </div>
 
                         <div className="space-y-1">
-                          <label htmlFor="manual-appointment-time" className="text-[10px] font-bold text-gray-500 block">שעה (24 שעות):</label>
+                          <label htmlFor="manual-appointment-time" className="text-xs font-bold text-gray-650 block">שעה (24 שעות):</label>
                           <BrandTimePicker
                             id="manual-appointment-time"
                             required
