@@ -35,6 +35,7 @@ import {
   MASTER_TOR_BUSINESS_ID,
 } from "../../lib/constants";
 import { getPublicErrorMessage } from "../../services/errors";
+import BrandDatePicker from "../../components/ui/BrandDatePicker";
 
 export interface Customer {
   id: string;
@@ -1762,13 +1763,14 @@ export default function Dashboard({
                         )}
 
                         <div className="space-y-1">
-                          <label className="text-[10px] font-bold text-gray-500 block">תאריך:</label>
-                          <input 
-                            type="date" 
+                          <label htmlFor="manual-appointment-date" className="text-[10px] font-bold text-gray-500 block">תאריך:</label>
+                          <BrandDatePicker
+                            id="manual-appointment-date"
                             required
                             value={newAppForm.date}
-                            onChange={(e) => setNewAppForm({...newAppForm, date: e.target.value})}
-                            className="w-full px-3 py-2 border rounded-xl text-xs focus:border-brand-purple outline-none"
+                            onChange={(date) =>
+                              setNewAppForm({ ...newAppForm, date })
+                            }
                           />
                         </div>
 
