@@ -2666,6 +2666,10 @@ svg {
   width: 100%;
 }
 
+.brand-date-picker:has(.brand-date-picker__popover) {
+  z-index: 120;
+}
+
 .brand-date-picker__trigger {
   display: flex;
   width: 100%;
