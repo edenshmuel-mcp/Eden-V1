@@ -2710,6 +2710,56 @@ svg {
   letter-spacing: 0.04em;
 }
 
+.brand-time-picker {
+  position: relative;
+  width: 100%;
+}
+
+.brand-time-picker select {
+  width: 100%;
+  min-height: 42px;
+  appearance: none;
+  border: 1px solid #d8cfc3 !important;
+  border-radius: 12px !important;
+  padding: 8px 34px 8px 42px !important;
+  color: var(--ink) !important;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--champagne-dark) 50%)
+      calc(100% - 17px) 50% / 5px 5px no-repeat,
+    linear-gradient(135deg, var(--champagne-dark) 50%, transparent 50%)
+      calc(100% - 12px) 50% / 5px 5px no-repeat,
+    #fffdfa !important;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  direction: ltr;
+  text-align: left;
+  box-shadow: none !important;
+  cursor: pointer;
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    background-color 160ms ease;
+}
+
+.brand-time-picker select:hover,
+.brand-time-picker select:focus {
+  border-color: var(--champagne) !important;
+  outline: none !important;
+  box-shadow: 0 0 0 3px rgba(182, 149, 109, 0.13) !important;
+}
+
+.brand-time-picker > svg {
+  position: absolute;
+  inset-block-start: 50%;
+  left: 12px;
+  width: 18px;
+  height: 18px;
+  color: var(--champagne-dark);
+  pointer-events: none;
+  transform: translateY(-50%);
+}
+
 .brand-date-picker__popover {
   position: absolute;
   z-index: 80;

@@ -36,6 +36,7 @@ import {
 } from "../../lib/constants";
 import { getPublicErrorMessage } from "../../services/errors";
 import BrandDatePicker from "../../components/ui/BrandDatePicker";
+import BrandTimePicker from "../../components/ui/BrandTimePicker";
 
 export interface Customer {
   id: string;
@@ -1775,14 +1776,14 @@ export default function Dashboard({
                         </div>
 
                         <div className="space-y-1">
-                          <label className="text-[10px] font-bold text-gray-500 block">שעה:</label>
-                          <input 
-                            type="time"
-                            required 
-                            placeholder="HH:MM"
+                          <label htmlFor="manual-appointment-time" className="text-[10px] font-bold text-gray-500 block">שעה (24 שעות):</label>
+                          <BrandTimePicker
+                            id="manual-appointment-time"
+                            required
                             value={newAppForm.time}
-                            onChange={(e) => setNewAppForm({...newAppForm, time: e.target.value})}
-                            className="w-full px-3 py-2 border rounded-xl text-xs font-mono text-left focus:border-brand-purple outline-none"
+                            onChange={(time) =>
+                              setNewAppForm({ ...newAppForm, time })
+                            }
                           />
                         </div>
 
