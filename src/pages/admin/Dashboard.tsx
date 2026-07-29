@@ -1879,39 +1879,45 @@ export default function Dashboard({
                     )}
 
                     <form onSubmit={handleRescheduleSubmit} className="space-y-4">
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <label className="space-y-1 text-[10px] font-bold text-gray-500">
-                          <span className="block">תאריך חדש</span>
-                          <input
-                            type="date"
-                            name="date"
+                      <div className="admin-reschedule-fields grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor="reschedule-appointment-date"
+                            className="block text-xs font-bold text-gray-500"
+                          >
+                            תאריך חדש
+                          </label>
+                          <BrandDatePicker
+                            id="reschedule-appointment-date"
                             required
                             value={rescheduleForm.date}
-                            onChange={(event) =>
+                            onChange={(date) =>
                               setRescheduleForm((current) => ({
                                 ...current,
-                                date: event.target.value,
+                                date,
                               }))
                             }
-                            className="w-full rounded-xl border px-3 py-2 text-xs outline-none focus:border-brand-purple"
                           />
-                        </label>
-                        <label className="space-y-1 text-[10px] font-bold text-gray-500">
-                          <span className="block">שעה חדשה</span>
-                          <input
-                            type="time"
-                            name="time"
+                        </div>
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor="reschedule-appointment-time"
+                            className="block text-xs font-bold text-gray-500"
+                          >
+                            שעה חדשה (24 שעות)
+                          </label>
+                          <BrandTimePicker
+                            id="reschedule-appointment-time"
                             required
                             value={rescheduleForm.time}
-                            onChange={(event) =>
+                            onChange={(time) =>
                               setRescheduleForm((current) => ({
                                 ...current,
-                                time: event.target.value,
+                                time,
                               }))
                             }
-                            className="w-full rounded-xl border px-3 py-2 text-left font-mono text-xs outline-none focus:border-brand-purple"
                           />
-                        </label>
+                        </div>
                       </div>
 
                       <div className="flex items-center justify-between gap-3 border-t border-gray-100 pt-4">
