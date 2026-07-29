@@ -3050,6 +3050,33 @@ svg {
   min-height: 42px;
 }
 
+.admin-customer-table-card {
+  border-radius: 24px !important;
+}
+
+.admin-customer-table {
+  overflow: hidden;
+  border-radius: 16px;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.admin-customer-table thead th:first-child {
+  border-start-start-radius: 16px;
+}
+
+.admin-customer-table thead th:last-child {
+  border-start-end-radius: 16px;
+}
+
+.admin-customer-table tbody tr:last-child td:first-child {
+  border-end-start-radius: 16px;
+}
+
+.admin-customer-table tbody tr:last-child td:last-child {
+  border-end-end-radius: 16px;
+}
+
 .admin-reports {
   align-items: start;
 }
