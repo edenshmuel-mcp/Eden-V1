@@ -2239,8 +2239,8 @@ export default function Dashboard({
               </div>
 
               {/* Master Customers Table */}
-              <div className="bg-white border border-gray-150 rounded-3xl p-6 shadow-2xs overflow-x-auto">
-                <table className="w-full text-sm border-collapse text-right" dir="rtl">
+              <div className="admin-customer-table-card bg-white border border-gray-150 rounded-3xl p-6 shadow-2xs overflow-x-auto">
+                <table className="admin-customer-table w-full text-sm border-collapse text-right" dir="rtl">
                   <thead>
                     <tr className="border-b border-gray-200">
                       <th className="pb-3 text-right text-xs font-bold text-gray-400 uppercase tracking-widest">שם לקוח / סיווג</th>
