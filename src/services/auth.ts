@@ -35,6 +35,39 @@ export async function signInWithEmail(email: string, password: string) {
   return data;
 }
 
+export async function signInWithDemoPin(pin: string) {
+  requireSupabaseConfiguration();
+  const { data, error } = await supabase.functions.invoke("demo-pin-login", {
+    body: { pin },
+  });
+
+  if (error) {
+    let errorCode = error.message || "pin_login_unavailable";
+    if ("context" in error && error.context instanceof Response) {
+      try {
+        const responseBody = await error.context.json() as { error?: string };
+        errorCode = responseBody.error || errorCode;
+      } catch {
+        // Keep the stable fallback when the Edge Function returns no JSON body.
+      }
+    }
+    throw new Error(errorCode);
+  }
+
+  const tokenHash =
+    data && typeof data.tokenHash === "string" ? data.tokenHash : "";
+  if (!tokenHash) {
+    throw new Error("pin_login_unavailable");
+  }
+
+  const verification = await supabase.auth.verifyOtp({
+    token_hash: tokenHash,
+    type: "magiclink",
+  });
+  throwIfError(verification.error);
+  return verification.data;
+}
+
 export async function signInWithProvider(provider: "google" | "apple") {
   requireSupabaseConfiguration();
   const { data, error } = await supabase.auth.signInWithOAuth({
