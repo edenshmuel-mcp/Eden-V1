@@ -44,7 +44,7 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
         status,
         created_at,
         staff:staff_profiles(display_name),
-        service:services(name)
+        service:services(name, category:service_categories(audience))
       `)
       .in("status", ["pending", "confirmed", "in_progress", "completed"])
       .order("starts_at", { ascending: true }),
@@ -97,6 +97,11 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
     staffName: row.staff?.display_name || "",
     serviceId: row.service_id,
     serviceName: row.service?.name || "",
+    customerGender:
+      row.service?.category?.audience === "male" ||
+      row.service?.category?.audience === "female"
+        ? row.service.category.audience
+        : "unknown",
     price: row.price_agorot / 100,
     duration: row.duration_minutes,
     date: getJerusalemDateInputValue(row.starts_at),
@@ -123,6 +128,7 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
     staffName: row.staff?.display_name || "",
     serviceId: "",
     serviceName: "זמן חסום ביומן",
+    customerGender: "unknown",
     price: 0,
     duration: Math.max(
       5,
@@ -153,6 +159,7 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
       (appointment) => appointment.status === "completed",
     );
     const lastVisit = completed.at(-1);
+    const latestAppointment = customerAppointments.at(-1);
     return {
       id: row.id,
       fullName: row.full_name,
@@ -163,6 +170,7 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
       bookingsCount: completed.length,
       totalSpent: `₪${completed.reduce((sum, appointment) => sum + appointment.price, 0)}`,
       lastVisit: lastVisit ? formatJerusalemDate(`${lastVisit.date}T12:00:00Z`) : "—",
+      gender: latestAppointment?.customerGender || "unknown",
     };
   });
 
