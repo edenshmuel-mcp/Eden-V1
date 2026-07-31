@@ -5,7 +5,8 @@ import {
   Settings, Award, Sparkles, Check, Play, UserX, Crown, 
   Trash2, Send, Clock, Phone, Mail, AlertTriangle, HelpCircle,
   TrendingDown, ChevronLeft, ChevronRight, BarChart3,
-  RefreshCw, UserPlus, Shield, Menu, X, SlidersHorizontal, Eye, CalendarClock
+  RefreshCw, UserPlus, Shield, Menu, X, SlidersHorizontal, Eye, CalendarClock,
+  Megaphone, Copy, CheckCircle2, MessageCircle
 } from "lucide-react";
 import {
   deactivateStaff,
@@ -48,6 +49,7 @@ export interface Customer {
   bookingsCount?: number;
   totalSpent?: string;
   lastVisit?: string;
+  gender?: "male" | "female" | "unknown";
 }
 
 export interface Appointment {
@@ -67,6 +69,7 @@ export interface Appointment {
   isWaitlist: boolean;
   warnDuplicity: boolean;
   createdAt: string;
+  customerGender?: "male" | "female" | "unknown";
 }
 
 export interface Staff {
@@ -127,6 +130,13 @@ export default function Dashboard({
   // Local interaction states
   const [searchTerm, setSearchTerm] = useState("");
   const [customerFilter, setCustomerFilter] = useState<"all" | "new" | "vip" | "duplicate">("all");
+  const [showBroadcastComposer, setShowBroadcastComposer] = useState(false);
+  const [broadcastAudience, setBroadcastAudience] = useState<"all" | "male" | "female">("all");
+  const [broadcastMessage, setBroadcastMessage] = useState(
+    "היי {שם} 👋 יש לנו עדכון קטן ממאסטר־תור. נשמח לראות אותך בקרוב!",
+  );
+  const [broadcastIndex, setBroadcastIndex] = useState(0);
+  const [broadcastCopied, setBroadcastCopied] = useState(false);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
   // Sidebar controls
@@ -367,6 +377,7 @@ export default function Dashboard({
     visits: true,
     totalSpent: true,
     lastVisit: true,
+    gender: true,
     vip: true
   });
   const [showColumnDropdown, setShowColumnDropdown] = useState(false);
@@ -758,6 +769,35 @@ export default function Dashboard({
     }
     return matchesSearch;
   });
+
+  const broadcastRecipients = customers.filter((customer) =>
+    broadcastAudience === "all" ? true : customer.gender === broadcastAudience,
+  );
+
+  const resetBroadcastProgress = (audience: "all" | "male" | "female") => {
+    setBroadcastAudience(audience);
+    setBroadcastIndex(0);
+    setBroadcastCopied(false);
+  };
+
+  const copyBroadcastMessage = async () => {
+    await navigator.clipboard.writeText(broadcastMessage);
+    setBroadcastCopied(true);
+    window.setTimeout(() => setBroadcastCopied(false), 1800);
+  };
+
+  const openNextBroadcastRecipient = () => {
+    const recipient = broadcastRecipients[broadcastIndex];
+    if (!recipient || !broadcastMessage.trim()) return;
+    const personalizedMessage = broadcastMessage.replaceAll("{שם}", recipient.fullName);
+    const normalizedPhone = recipient.phone.replace(/\D/g, "").replace(/^0/, "972");
+    window.open(
+      `https://wa.me/${normalizedPhone}?text=${encodeURIComponent(personalizedMessage)}`,
+      "_blank",
+      "noopener,noreferrer",
+    );
+    setBroadcastIndex((current) => Math.min(current + 1, broadcastRecipients.length));
+  };
 
   // Calculate day performance for Calendar view
   const todayStr = new Date().toISOString().split("T")[0];
@@ -2123,7 +2163,119 @@ export default function Dashboard({
           {/* TAB 3: CUSTOMERS PAGE */}
           {activeTab === "customers" && (
             <div className="admin-customers space-y-6">
-              
+
+              <section className="overflow-hidden rounded-3xl border border-[#d9c9b5] bg-[#fbf7f1] shadow-[0_18px_45px_rgba(69,54,37,0.08)]" aria-labelledby="broadcast-title">
+                <div className="flex flex-col gap-5 bg-[#1b1916] p-5 text-[#fffaf2] md:flex-row md:items-center md:justify-between">
+                  <div className="flex items-start gap-3 text-right">
+                    <div className="mt-0.5 grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-[#b6956d] text-[#1b1916]">
+                      <Megaphone className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <span className="mb-1 block text-[11px] font-bold tracking-[0.16em] text-[#cdb18e]">מרכז הודעות</span>
+                      <h3 id="broadcast-title" className="text-lg font-black">הודעת תפוצה ללקוחות</h3>
+                      <p className="mt-1 max-w-2xl text-sm font-medium text-[#d9d0c5]">בחר קהל, ערוך הודעה ושלח אותה באופן אישי דרך WhatsApp.</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowBroadcastComposer((current) => !current)}
+                    aria-expanded={showBroadcastComposer}
+                    className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#b6956d] px-5 text-sm font-black text-[#171410] transition-colors hover:bg-[#c7a77e]"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    {showBroadcastComposer ? "סגור עריכה" : "יצירת הודעת תפוצה"}
+                  </button>
+                </div>
+
+                <div className={`grid transition-[grid-template-rows] duration-300 ease-out ${showBroadcastComposer ? "grid-rows-[1fr]" : "grid-rows-[0fr]"}`}>
+                  <div className="overflow-hidden">
+                    <div className="grid gap-6 p-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.65fr)]">
+                      <div className="space-y-3 text-right">
+                        <label htmlFor="broadcast-message" className="block text-sm font-black text-[#211d18]">תוכן ההודעה</label>
+                        <textarea
+                          id="broadcast-message"
+                          value={broadcastMessage}
+                          onChange={(event) => {
+                            setBroadcastMessage(event.target.value);
+                            setBroadcastIndex(0);
+                          }}
+                          rows={5}
+                          maxLength={600}
+                          className="w-full resize-y rounded-2xl border border-[#d8cfc3] bg-[#fffdfa] p-4 text-base font-semibold leading-7 text-[#201c17] outline-none transition focus:border-[#b6956d] focus:ring-4 focus:ring-[#b6956d]/15"
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-[#6c6258]">
+                          <span>אפשר להשתמש ב־<strong className="text-[#211d18]">{"{שם}"}</strong> להתאמה אישית.</span>
+                          <span>{broadcastMessage.length}/600</span>
+                        </div>
+                      </div>
+
+                      <div className="space-y-4 rounded-2xl border border-[#ded2c3] bg-[#fffdfa] p-4 text-right">
+                        <div>
+                          <span className="mb-2 block text-sm font-black text-[#211d18]">למי שולחים?</span>
+                          <div className="grid grid-cols-3 gap-2" role="group" aria-label="בחירת קהל תפוצה">
+                            {([
+                              ["all", "כולם"],
+                              ["male", "גברים"],
+                              ["female", "נשים"],
+                            ] as const).map(([value, label]) => (
+                              <button
+                                key={value}
+                                type="button"
+                                onClick={() => resetBroadcastProgress(value)}
+                                aria-pressed={broadcastAudience === value}
+                                className={`min-h-10 rounded-xl border px-2 text-sm font-black transition-colors ${
+                                  broadcastAudience === value
+                                    ? "border-[#1b1916] bg-[#1b1916] text-[#fffaf2]"
+                                    : "border-[#ddd3c6] bg-[#f6f0e8] text-[#61584f] hover:border-[#b6956d]"
+                                }`}
+                              >
+                                {label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl bg-[#f2ebe1] p-3">
+                          <div className="flex items-center justify-between gap-3">
+                            <span className="text-sm font-bold text-[#5a5148]">נמענים מתאימים</span>
+                            <strong className="text-xl font-black text-[#1b1916]">{broadcastRecipients.length}</strong>
+                          </div>
+                          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-[#ded3c5]">
+                            <div
+                              className="h-full rounded-full bg-[#b6956d] transition-[width] duration-300"
+                              style={{ width: `${broadcastRecipients.length ? (broadcastIndex / broadcastRecipients.length) * 100 : 0}%` }}
+                            />
+                          </div>
+                          <span className="mt-2 block text-xs font-bold text-[#756a5f]">נפתחו {broadcastIndex} מתוך {broadcastRecipients.length}</span>
+                        </div>
+
+                        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1 xl:grid-cols-2">
+                          <button
+                            type="button"
+                            onClick={copyBroadcastMessage}
+                            disabled={!broadcastMessage.trim()}
+                            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-[#d6caba] bg-white px-3 text-sm font-black text-[#40382f] transition hover:bg-[#f7f1e9] disabled:cursor-not-allowed disabled:opacity-50"
+                          >
+                            {broadcastCopied ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
+                            {broadcastCopied ? "הועתק" : "העתקת הודעה"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={openNextBroadcastRecipient}
+                            disabled={!broadcastMessage.trim() || broadcastIndex >= broadcastRecipients.length}
+                            className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#0a7c52] px-3 text-sm font-black text-white transition hover:bg-[#086a46] disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            <Send className="h-4 w-4" />
+                            {broadcastIndex >= broadcastRecipients.length && broadcastRecipients.length > 0 ? "הסבב הושלם" : "פתח WhatsApp לבא"}
+                          </button>
+                        </div>
+                        <p className="text-xs font-semibold leading-5 text-[#70665d]">כל לחיצה פותחת הודעה אישית לנמען הבא. שליחה אוטומטית מלאה תופעל לאחר חיבור ספק WhatsApp מאושר.</p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
               {/* Header Search Filter component */}
               <div className="admin-customer-toolbar flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-gray-50 p-4 rounded-2xl border border-gray-200">
                 <div className="admin-customer-filters flex flex-wrap gap-2 w-full md:w-auto" role="group" aria-label="סינון לקוחות">
@@ -2177,6 +2329,15 @@ export default function Dashboard({
                     {showColumnDropdown && (
                       <div className="absolute left-0 mt-2 w-48 bg-white border border-gray-150 rounded-2xl shadow-xl p-3.5 z-50 space-y-2.5 text-left">
                         <span className="text-[10px] font-bold text-gray-400 block pb-1 border-b">בחירת עמודות:</span>
+                        <label className="flex flex-row items-center justify-start gap-2 cursor-pointer text-xs font-extrabold text-gray-700 select-none">
+                          <input
+                            type="checkbox"
+                            checked={visibleColumns.gender}
+                            onChange={(e) => setVisibleColumns({ ...visibleColumns, gender: e.target.checked })}
+                            className="w-3.5 h-3.5 accent-brand-purple"
+                          />
+                          <span>מגדר</span>
+                        </label>
                         <label className="flex flex-row items-center justify-start gap-2 cursor-pointer text-xs font-extrabold text-gray-700 select-none">
                           <input
                             type="checkbox"
@@ -2255,6 +2416,7 @@ export default function Dashboard({
                       <th className="pb-3 text-right text-xs font-bold text-gray-400 uppercase tracking-widest">שם לקוח / סיווג</th>
                       {visibleColumns.phone && <th className="pb-3 text-right text-xs font-bold text-gray-400 uppercase tracking-widest">טלפון</th>}
                       {visibleColumns.email && <th className="pb-3 text-right text-xs font-bold text-gray-400 uppercase tracking-widest">אימייל</th>}
+                      {visibleColumns.gender && <th className="pb-3 text-right text-xs font-bold text-gray-400 uppercase tracking-widest w-24">מגדר</th>}
                       {visibleColumns.visits && <th className="pb-3 text-right text-xs font-bold text-gray-400 uppercase tracking-widest w-24">ביקורים</th>}
                       {visibleColumns.totalSpent && <th className="pb-3 text-right text-xs font-bold text-gray-400 uppercase tracking-widest w-32">סך רכישות</th>}
                       {visibleColumns.lastVisit && <th className="pb-3 text-right text-xs font-bold text-gray-400 uppercase tracking-widest w-28">ביקור אחרון</th>}
@@ -2264,7 +2426,7 @@ export default function Dashboard({
                   <tbody>
                     {filteredCustomers.length === 0 ? (
                       <tr>
-                        <td colSpan={1 + (visibleColumns.phone ? 1 : 0) + (visibleColumns.email ? 1 : 0) + (visibleColumns.visits ? 1 : 0) + (visibleColumns.totalSpent ? 1 : 0) + (visibleColumns.lastVisit ? 1 : 0) + (visibleColumns.vip ? 1 : 0)} className="py-12 text-center text-gray-400 text-xs">
+                        <td colSpan={1 + (visibleColumns.phone ? 1 : 0) + (visibleColumns.email ? 1 : 0) + (visibleColumns.gender ? 1 : 0) + (visibleColumns.visits ? 1 : 0) + (visibleColumns.totalSpent ? 1 : 0) + (visibleColumns.lastVisit ? 1 : 0) + (visibleColumns.vip ? 1 : 0)} className="py-12 text-center text-gray-400 text-xs">
                           לא נמצאו לקוחות העונים לסינון שנבחר.
                         </td>
                       </tr>
@@ -2311,6 +2473,13 @@ export default function Dashboard({
                               </td>
                             )}
                             {visibleColumns.email && <td className="py-4 font-mono text-xs text-gray-500 text-right">{c.email || "---"}</td>}
+                            {visibleColumns.gender && (
+                              <td className="py-4 text-right">
+                                <span className="inline-flex rounded-lg bg-[#f2ebe1] px-2.5 py-1 text-xs font-black text-[#5d5145]">
+                                  {c.gender === "male" ? "גבר" : c.gender === "female" ? "אישה" : "לא ידוע"}
+                                </span>
+                              </td>
+                            )}
                             {visibleColumns.visits && <td className="py-4 text-xs font-bold text-gray-700 font-mono text-right">{c.bookingsCount ?? 0}</td>}
                             {visibleColumns.totalSpent && <td className="py-4 font-mono text-xs text-emerald-600 font-bold text-right">{c.totalSpent ?? "₪0"}</td>}
                             {visibleColumns.lastVisit && (
