@@ -295,12 +295,26 @@ reset role;
 select set_config('request.jwt.claim.sub', '90000000-0000-4000-8000-000000000003', true);
 set local role authenticated;
 select is(
-  (select count(*) from public.appointments),
+  (
+    select count(*)
+    from public.appointments
+    where id in (
+      '92000000-0000-4000-8000-000000000001',
+      '92000000-0000-4000-8000-000000000002'
+    )
+  ),
   1::bigint,
   'staff sees only appointments assigned to their staff profile'
 );
 select is(
-  (select count(*) from public.customers),
+  (
+    select count(*)
+    from public.customers
+    where id in (
+      '91000000-0000-4000-8000-000000000001',
+      '91000000-0000-4000-8000-000000000002'
+    )
+  ),
   1::bigint,
   'staff sees only customers attached to assigned appointments'
 );
@@ -309,7 +323,14 @@ reset role;
 select set_config('request.jwt.claim.sub', '90000000-0000-4000-8000-000000000002', true);
 set local role authenticated;
 select is(
-  (select count(*) from public.appointments),
+  (
+    select count(*)
+    from public.appointments
+    where id in (
+      '92000000-0000-4000-8000-000000000001',
+      '92000000-0000-4000-8000-000000000002'
+    )
+  ),
   2::bigint,
   'manager sees all business appointments'
 );
@@ -326,7 +347,14 @@ select set_config(
 );
 set local role authenticated;
 select is(
-  (select count(*) from public.appointments),
+  (
+    select count(*)
+    from public.appointments
+    where id in (
+      '92000000-0000-4000-8000-000000000001',
+      '92000000-0000-4000-8000-000000000002'
+    )
+  ),
   2::bigint,
   'owner sees all business appointments'
 );

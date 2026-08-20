@@ -7,11 +7,14 @@ coverage/
 .env*
 !.env.example
 .supabase-cli-home/
+.supabase/
 supabase/.temp/
 supabase/.branches/
 supabase/.sessions/
 supabase/.env
 supabase/.env.local
 artifacts/
+*.token
+*.credentials
 
 .vercel
