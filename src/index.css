@@ -91,7 +91,45 @@ h6,
 .app-brand__copy strong,
 .auth-brand {
   font-family: var(--font-display);
-  font-weight: 400;
+  font-weight: 280;
+}
+
+.font-serif {
+  font-weight: 280;
+}
+
+.font-serif.font-light,
+.font-serif .font-light,
+:where(h1, h2, h3, h4, h5, h6):where(:not(.font-mono):not(.font-sans)).font-light,
+:where(h1, h2, h3, h4, h5, h6):where(:not(.font-mono):not(.font-sans)) .font-light:where(:not(.font-mono):not(.font-sans)) {
+  font-weight: 210;
+}
+
+.font-serif.font-medium,
+:where(h1, h2, h3, h4, h5, h6):where(:not(.font-mono):not(.font-sans)).font-medium,
+:where(h1, h2, h3, h4, h5, h6):where(:not(.font-mono):not(.font-sans)) .font-medium:where(:not(.font-mono):not(.font-sans)) {
+  font-weight: 350;
+}
+
+.font-serif.font-semibold,
+:where(h1, h2, h3, h4, h5, h6):where(:not(.font-mono):not(.font-sans)).font-semibold,
+:where(h1, h2, h3, h4, h5, h6):where(:not(.font-mono):not(.font-sans)) .font-semibold:where(:not(.font-mono):not(.font-sans)) {
+  font-weight: 420;
+}
+
+:where(h1, h2, h3, h4, h5, h6):where(:not(.font-mono):not(.font-sans)).font-bold,
+:where(h1, h2, h3, h4, h5, h6):where(:not(.font-mono):not(.font-sans)) .font-bold:where(:not(.font-mono):not(.font-sans)) {
+  font-weight: 490;
+}
+
+:where(h1, h2, h3, h4, h5, h6):where(:not(.font-mono):not(.font-sans)).font-extrabold,
+:where(h1, h2, h3, h4, h5, h6):where(:not(.font-mono):not(.font-sans)) .font-extrabold:where(:not(.font-mono):not(.font-sans)) {
+  font-weight: 560;
+}
+
+:where(h1, h2, h3, h4, h5, h6):where(:not(.font-mono):not(.font-sans)).font-black,
+:where(h1, h2, h3, h4, h5, h6):where(:not(.font-mono):not(.font-sans)) .font-black:where(:not(.font-mono):not(.font-sans)) {
+  font-weight: 630;
 }
 
 button,
@@ -220,7 +258,7 @@ svg {
 
 .app-brand__copy strong {
   font-size: clamp(1.06rem, 2.4vw, 1.36rem);
-  font-weight: 900;
+  font-weight: 630;
   letter-spacing: -0.04em;
 }
 
@@ -386,7 +424,7 @@ svg {
   margin: 6px 0 0;
   font-family: var(--font-display);
   font-size: clamp(2.4rem, 8vw, 5rem);
-  font-weight: 800;
+  font-weight: 560;
   line-height: 0.98;
   letter-spacing: -0.045em;
 }
@@ -612,7 +650,7 @@ svg {
 .booking-screen__header h2 {
   margin: 5px 0 0;
   font-size: clamp(1.45rem, 4.5vw, 2.1rem);
-  font-weight: 900;
+  font-weight: 630;
   letter-spacing: -0.04em;
 }
 
@@ -778,6 +816,10 @@ svg {
   margin: 0;
   font-size: 1.05rem;
   font-weight: 900;
+}
+
+.category-selection-card__copy h3 {
+  font-weight: 630;
 }
 
 .staff-selection-card__copy small {
@@ -1234,7 +1276,7 @@ svg {
   margin: 8px 0 0;
   font-family: var(--font-display);
   font-size: clamp(2rem, 7vw, 3.2rem);
-  font-weight: 800;
+  font-weight: 560;
   letter-spacing: -0.04em;
 }
 
@@ -1499,7 +1541,7 @@ svg {
   margin: 0;
   font-family: var(--font-display);
   font-size: clamp(2.5rem, 9vw, 4rem);
-  font-weight: 800;
+  font-weight: 560;
   letter-spacing: -0.045em;
 }
 
@@ -2092,7 +2134,7 @@ svg {
 .booking-screen__header h2,
 .success-screen__copy h3,
 .auth-brand h2 {
-  font-weight: 700;
+  font-weight: 490;
   letter-spacing: -0.025em;
 }
 
@@ -2141,7 +2183,7 @@ svg {
 .service-card h3,
 .service-card h4 {
   color: var(--ink) !important;
-  font-weight: 700 !important;
+  font-weight: 490 !important;
 }
 
 .service-card p,
@@ -2356,7 +2398,7 @@ svg {
 
 .admin-welcome h1 {
   color: #fffaf2 !important;
-  font-weight: 700 !important;
+  font-weight: 490 !important;
   letter-spacing: -0.025em !important;
 }
 
@@ -2522,7 +2564,7 @@ svg {
 
 .admin-calendar__toolbar h3 {
   color: #fffaf2 !important;
-  font-weight: 700 !important;
+  font-weight: 490 !important;
 }
 
 .admin-calendar__toolbar p {
@@ -2658,7 +2700,7 @@ svg {
 
 .admin-modal h4 {
   color: var(--ink) !important;
-  font-weight: 700 !important;
+  font-weight: 490 !important;
 }
 
 .brand-date-picker {
@@ -2988,7 +3030,7 @@ svg {
 .admin-staff h3,
 .admin-settings h3,
 .admin-reports h4 {
-  font-weight: 700 !important;
+  font-weight: 490 !important;
 }
 
 .admin-reports > div {
