@@ -368,15 +368,8 @@ export async function createStaff(input: { name: string; serviceIds: string[] })
 
 export async function inviteStaff(input: {
   name: string;
-  email: string;
-  role: "manager" | "staff";
-  services: Array<{
-    category: "male" | "female";
-    name: string;
-    priceAgorot: number;
-    durationMinutes: number;
-    description?: string;
-  }>;
+  role: "owner" | "manager" | "staff";
+  pin: string;
 }) {
   const { data, error } = await supabase.functions.invoke("invite-staff", {
     body: {

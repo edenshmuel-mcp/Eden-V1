@@ -222,29 +222,16 @@ export default function Dashboard({
   // Staff Filter
   const [selectedStaffFilter, setSelectedStaffFilter] = useState<string>("all");
 
-  // New User creation form inside System Settings (Owner exclusive)
+  // New staff account form inside System Settings
   const [newUserForm, setNewUserForm] = useState({
     name: "",
-    email: "",
-    role: "staff" as "admin" | "staff",
+    role: "staff" as "owner" | "manager" | "staff",
+    pin: "",
+    pinConfirmation: "",
   });
   const [userFormError, setUserFormError] = useState("");
   const [userFormSuccess, setUserFormSuccess] = useState("");
   const [userFormLoading, setUserFormLoading] = useState(false);
-
-  // Multi-stage staff creation wizard states
-  const [addStaffStep, setAddStaffStep] = useState<number>(1);
-  const [wizardMaleServices, setWizardMaleServices] = useState<any[]>([]);
-  const [wizardFemaleServices, setWizardFemaleServices] = useState<any[]>([]);
-  const [wizardCategories, setWizardCategories] = useState({ male: true, female: true, combined: true });
-  const [showWizardCustomModal, setShowWizardCustomModal] = useState(false);
-  const [wizardCustomService, setWizardCustomService] = useState({
-    category: "male" as "male" | "female",
-    name: "",
-    price: "",
-    duration: "",
-    desc: ""
-  });
 
   // Stylist service catalog view scoping states
   const [selectedServicesStaffId, setSelectedServicesStaffId] = useState<string>("");
@@ -418,6 +405,41 @@ export default function Dashboard({
       setStaffHours((previous) => ({ ...previous, [staffId]: hours }));
     } catch (err) {
       setError(getPublicErrorMessage(err, "לא הצלחנו לשמור את שעות העבודה."));
+    }
+  };
+
+  const handleCreateStaffAccount = async () => {
+    const name = newUserForm.name.trim();
+    if (name.length < 2 || name.length > 120) {
+      setUserFormError("נא להזין שם מלא תקין.");
+      return;
+    }
+    if (!/^\d{6}$/.test(newUserForm.pin)) {
+      setUserFormError("קוד הכניסה חייב להכיל 6 ספרות בדיוק.");
+      return;
+    }
+    if (newUserForm.pin !== newUserForm.pinConfirmation) {
+      setUserFormError("קודי הכניסה אינם תואמים.");
+      return;
+    }
+    if (authorizedUser?.role === "admin" && newUserForm.role === "owner") {
+      setUserFormError("למנהל אין הרשאה ליצור בעל עסק.");
+      return;
+    }
+
+    try {
+      setUserFormLoading(true);
+      setUserFormError("");
+      setUserFormSuccess("");
+      await inviteStaff({ name, role: newUserForm.role, pin: newUserForm.pin });
+      setUserFormSuccess(`העובד "${name}" נוסף בהצלחה ויכול להתחבר באמצעות הקוד שהוגדר.`);
+      setNewUserForm({ name: "", role: "staff", pin: "", pinConfirmation: "" });
+      await fetchDashboardData();
+    } catch (err) {
+      setNewUserForm((current) => ({ ...current, pin: "", pinConfirmation: "" }));
+      setUserFormError(getPublicErrorMessage(err, "לא הצלחנו ליצור את חשבון העובד."));
+    } finally {
+      setUserFormLoading(false);
     }
   };
 
@@ -2755,6 +2777,131 @@ export default function Dashboard({
                 </div>
               )}
 
+              {(authorizedUser.role === "admin" || authorizedUser.role === "SUPER_ADMIN") && (
+                <form
+                  className="p-5 border border-brand-purple/20 bg-brand-purple/[0.01] rounded-2xl space-y-4"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void handleCreateStaffAccount();
+                  }}
+                >
+                  <div className="flex flex-row items-center gap-2 border-b border-brand-purple/10 pb-3">
+                    <UserPlus className="w-5 h-5 text-brand-purple" />
+                    <div className="text-right">
+                      <h4 className="font-extrabold text-sm text-gray-900">הוספת איש צוות חדש</h4>
+                      <p className="mt-1 text-[10px] text-gray-500">
+                        החשבון ייווצר מאחורי הקלעים. קוד הכניסה נשמר באופן מוצפן ואינו מוצג לאחר השמירה.
+                      </p>
+                    </div>
+                  </div>
+
+                  {userFormError && (
+                    <div className="p-3 bg-rose-50 border border-rose-100 text-rose-800 text-xs rounded-xl text-center font-bold">
+                      {userFormError}
+                    </div>
+                  )}
+                  {userFormSuccess && (
+                    <div className="p-3 bg-emerald-50 border border-emerald-100 text-emerald-800 text-xs rounded-xl text-center font-bold">
+                      {userFormSuccess}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1 text-right">
+                      <label htmlFor="new-staff-name" className="text-[11px] font-black text-gray-700">
+                        שם מלא
+                      </label>
+                      <input
+                        id="new-staff-name"
+                        type="text"
+                        autoComplete="off"
+                        maxLength={120}
+                        value={newUserForm.name}
+                        onChange={(event) => setNewUserForm({ ...newUserForm, name: event.target.value })}
+                        className="w-full px-3 py-2 border rounded-xl text-xs bg-white focus:border-brand-purple outline-none text-right font-bold"
+                        required
+                      />
+                    </div>
+
+                    <div className="space-y-1 text-right">
+                      <label htmlFor="new-staff-role" className="text-[11px] font-black text-gray-700">
+                        תפקיד והרשאה
+                      </label>
+                      <select
+                        id="new-staff-role"
+                        value={newUserForm.role}
+                        onChange={(event) => setNewUserForm({
+                          ...newUserForm,
+                          role: event.target.value as "owner" | "manager" | "staff",
+                        })}
+                        className="w-full px-3 py-2 border rounded-xl text-xs bg-white focus:border-brand-purple outline-none text-right font-bold"
+                      >
+                        {authorizedUser.role === "SUPER_ADMIN" && (
+                          <option value="owner">בעל העסק (Owner)</option>
+                        )}
+                        <option value="manager">מנהל (Manager)</option>
+                        <option value="staff">איש צוות (Staff)</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1 text-right">
+                      <label htmlFor="new-staff-pin" className="text-[11px] font-black text-gray-700">
+                        קוד כניסה בן 6 ספרות
+                      </label>
+                      <input
+                        id="new-staff-pin"
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="new-password"
+                        dir="ltr"
+                        maxLength={6}
+                        value={newUserForm.pin}
+                        onChange={(event) => setNewUserForm({
+                          ...newUserForm,
+                          pin: event.target.value.replace(/\D/g, "").slice(0, 6),
+                        })}
+                        className="w-full px-3 py-2 border rounded-xl text-xs bg-white focus:border-brand-purple outline-none text-center font-mono tracking-[0.35em]"
+                        required
+                      />
+                    </div>
+
+                    <div className="space-y-1 text-right">
+                      <label htmlFor="new-staff-pin-confirmation" className="text-[11px] font-black text-gray-700">
+                        אימות קוד הכניסה
+                      </label>
+                      <input
+                        id="new-staff-pin-confirmation"
+                        type="password"
+                        inputMode="numeric"
+                        autoComplete="new-password"
+                        dir="ltr"
+                        maxLength={6}
+                        value={newUserForm.pinConfirmation}
+                        onChange={(event) => setNewUserForm({
+                          ...newUserForm,
+                          pinConfirmation: event.target.value.replace(/\D/g, "").slice(0, 6),
+                        })}
+                        className="w-full px-3 py-2 border rounded-xl text-xs bg-white focus:border-brand-purple outline-none text-center font-mono tracking-[0.35em]"
+                        required
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-t pt-4">
+                    <p className="text-[10px] leading-relaxed text-gray-500">
+                      העובד יופיע בצד הלקוח, אך שעות פנויות יוצגו רק לאחר הגדרת שעות עבודה ושירותים.
+                    </p>
+                    <button
+                      type="submit"
+                      disabled={userFormLoading}
+                      className="px-5 py-2.5 bg-brand-purple hover:bg-brand-purple-hover text-white rounded-xl text-xs font-bold cursor-pointer transition-colors shadow-sm disabled:opacity-50"
+                    >
+                      {userFormLoading ? "יוצר חשבון..." : "הוסף איש צוות"}
+                    </button>
+                  </div>
+                </form>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {staff.map((member) => {
                   const isEditing = editingStaffId === member.id;
@@ -3077,433 +3224,6 @@ export default function Dashboard({
                   </div>
                 </div>
 
-                {/* Owner Exclusive: Staff User Creation & Management Form */}
-                {authorizedUser?.role === "SUPER_ADMIN" && (
-                  <div className="p-6 border border-brand-purple/20 bg-brand-purple/[0.01] rounded-3xl space-y-5">
-                    <div className="flex flex-row items-center justify-between pb-3 border-b border-brand-purple/10">
-                      <div className="flex flex-row items-center gap-2">
-                        <UserPlus className="w-5 h-5 text-brand-purple" />
-                        <h4 className="font-extrabold text-sm text-gray-900">הקמת ספר/עובד חדש לצוות (אשף הגדרות רב-שלבי)</h4>
-                      </div>
-                      <span className="bg-brand-purple/10 text-brand-purple text-[10px] font-black px-2.5 py-1 rounded-full">
-                        שלב {addStaffStep} מתוך 2
-                      </span>
-                    </div>
-
-                    {userFormError && (
-                      <div className="p-3 bg-rose-50 border border-rose-100 text-rose-800 text-xs rounded-xl text-center font-bold">
-                        {userFormError}
-                      </div>
-                    )}
-                    {userFormSuccess && (
-                      <div className="p-3 bg-emerald-50 border border-emerald-100 text-emerald-800 text-xs rounded-xl text-center font-bold animate-pulse">
-                        {userFormSuccess}
-                      </div>
-                    )}
-
-                    {addStaffStep === 1 ? (
-                      <div className="space-y-4">
-                        <p className="text-xs text-gray-500 leading-relaxed">
-                          שלב 1: הזן שם, כתובת אימייל ותפקיד. המערכת תשלח הזמנה מאובטחת לחשבון העובד.
-                        </p>
-                        
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                          <div className="space-y-1 text-right">
-                            <label className="text-[11px] font-black text-gray-700">שם הספר/העובד החדש:</label>
-                            <input
-                              type="text"
-                              placeholder="למשל: יובל כהן"
-                              value={newUserForm.name}
-                              onChange={(e) => setNewUserForm({ ...newUserForm, name: e.target.value })}
-                              className="w-full px-3 py-2 border rounded-xl text-xs bg-white focus:border-brand-purple outline-none text-right font-bold"
-                            />
-                          </div>
-
-                          <div className="space-y-1 text-right">
-                            <label className="text-[11px] font-black text-gray-700">תפקיד במערכת:</label>
-                            <select
-                              value={newUserForm.role}
-                              onChange={(e) => setNewUserForm({ ...newUserForm, role: e.target.value as "admin" | "staff" })}
-                              className="w-full px-3 py-2 border rounded-xl text-xs bg-white focus:border-brand-purple outline-none text-right font-bold"
-                            >
-                              <option value="staff">💇‍♂️ ספר שכיר / מעצב צוות (Staff)</option>
-                              <option value="admin">🛡️ מנהל מערכת ראשי (Admin)</option>
-                            </select>
-                          </div>
-
-                          <div className="space-y-1 text-right">
-                            <label className="text-[11px] font-black text-gray-700">אימייל להזמנה:</label>
-                            <input
-                              type="email"
-                              dir="ltr"
-                              placeholder="staff@example.com"
-                              value={newUserForm.email}
-                              onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })}
-                              className="w-full px-3 py-2 border rounded-xl text-xs text-left bg-white focus:border-brand-purple outline-none font-bold"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="text-left pt-2 border-t">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (!newUserForm.name.trim() || !newUserForm.email.trim()) {
-                                setUserFormError("נא למלא את כל שדות העובד להמשך!");
-                                return;
-                              }
-                              if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newUserForm.email.trim())) {
-                                setUserFormError("נא להזין כתובת אימייל תקינה.");
-                                return;
-                              }
-                              setUserFormError("");
-                              
-                              // Initialize Stage 2 dynamic service list templates if empty
-                              if (wizardMaleServices.length === 0) {
-                                setWizardMaleServices([
-                                  { id: "m1", name: "תספורת גברים פרימיום", duration: "30", price: "100", enabled: true, desc: "כולל חפיפה ועיצוב קלאסי" },
-                                  { id: "m2", name: "סידור ועיצוב זקן", duration: "15", price: "50", enabled: true, desc: "גילוח מותאם אישי במספריים ומכונה" },
-                                  { id: "m3", name: "תספורת ילדים (עד גיל 12)", duration: "25", price: "80", enabled: true, desc: "עיצוב סבלני ונינוח לילדים" }
-                                ]);
-                              }
-                              if (wizardFemaleServices.length === 0) {
-                                setWizardFemaleServices([
-                                  { id: "f1", name: "תספורת ועיצוב קצוות", duration: "50", price: "180", enabled: true, desc: "טיפול שיער קלאסי מותאם אישית" },
-                                  { id: "f2", name: "צבע או גוונים מעוצבים", duration: "90", price: "250", enabled: true, desc: "גוונים בהתאמה לגוון עור פנים" },
-                                  { id: "f3", name: "פן פרימיום ועיצוב מלא", duration: "40", price: "100", enabled: true, desc: "חפיפה ופן חלק או גלי לבחירה" }
-                                ]);
-                              }
-                              setAddStaffStep(2);
-                            }}
-                            className="px-5 py-2.5 bg-brand-purple hover:bg-brand-purple/90 text-white rounded-xl text-xs font-bold cursor-pointer transition-colors shadow-xs flex flex-row items-center justify-start gap-1.5"
-                          >
-                            <span>המשך לשלב 2: תפריט שירותים ומחירים</span>
-                            <span>➔</span>
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="space-y-6">
-                        <div className="space-y-1 text-right bg-brand-purple/5 p-4 rounded-2xl">
-                          <span className="text-xs font-extrabold text-brand-purple block">הגדרת קטלוג שירותים עבור: {newUserForm.name}</span>
-                          <span className="text-[10px] text-gray-500 block leading-relaxed">
-                            בשלב זה תוכל לקבוע אילו קטגוריות ושירותים יהיו זמינים עבור עובד זה, לשנות את המחירים שלהם או משך הזמן, ואף להוסיף שירותים מותאמים אישית.
-                          </span>
-                        </div>
-
-                        {/* Category active toggles */}
-                        <div className="p-4 border rounded-2xl bg-white space-y-3">
-                          <span className="text-xs font-bold text-gray-800 block text-right">קטגוריות מופעלות עבורו ביומן:</span>
-                          <div className="flex flex-row flex-wrap gap-4 text-xs">
-                            <label className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={wizardCategories.male}
-                                onChange={(e) => setWizardCategories({ ...wizardCategories, male: e.target.checked })}
-                                className="w-4 h-4 text-brand-purple rounded border-gray-300 focus:ring-brand-purple cursor-pointer"
-                              />
-                              <span className="font-bold text-gray-700">קטגוריית גברים פעילה</span>
-                            </label>
-                            <label className="flex items-center gap-2 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={wizardCategories.female}
-                                onChange={(e) => setWizardCategories({ ...wizardCategories, female: e.target.checked })}
-                                className="w-4 h-4 text-brand-purple rounded border-gray-300 focus:ring-brand-purple cursor-pointer"
-                              />
-                              <span className="font-bold text-gray-700">קטגוריית נשים פעילה</span>
-                            </label>
-                          </div>
-                        </div>
-
-                        {/* Male services editor */}
-                        {wizardCategories.male && (
-                          <div className="space-y-3">
-                            <span className="text-xs font-black text-brand-purple block text-right">👨 שירותי גברים זמינים:</span>
-                            <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
-                              {wizardMaleServices.map((s, idx) => (
-                                <div key={s.id || idx} className="p-3 bg-white border border-gray-150 rounded-xl flex flex-wrap items-center justify-between gap-3 text-right">
-                                  <div className="flex items-center gap-2.5">
-                                    <input
-                                      type="checkbox"
-                                      checked={s.enabled}
-                                      onChange={(e) => {
-                                        const updated = [...wizardMaleServices];
-                                        updated[idx].enabled = e.target.checked;
-                                        setWizardMaleServices(updated);
-                                      }}
-                                      className="w-4 h-4 text-brand-purple rounded border-gray-300 focus:ring-brand-purple cursor-pointer"
-                                    />
-                                    <span className="text-xs font-bold text-gray-800">{s.name}</span>
-                                  </div>
-
-                                  {s.enabled && (
-                                    <div className="flex items-center gap-2 font-mono text-xs">
-                                      <div className="flex items-center gap-1">
-                                        <span className="text-gray-400 text-[10px]">מחיר:</span>
-                                        <input
-                                          type="text"
-                                          value={s.price}
-                                          onChange={(e) => {
-                                            const updated = [...wizardMaleServices];
-                                            updated[idx].price = e.target.value.replace(/\D/g, "");
-                                            setWizardMaleServices(updated);
-                                          }}
-                                          className="w-14 px-1.5 py-0.5 border rounded bg-gray-50 text-center font-bold text-gray-700 focus:bg-white"
-                                        />
-                                        <span>₪</span>
-                                      </div>
-                                      <div className="flex items-center gap-1">
-                                        <span className="text-gray-400 text-[10px] mr-1">זמן:</span>
-                                        <input
-                                          type="text"
-                                          value={s.duration}
-                                          onChange={(e) => {
-                                            const updated = [...wizardMaleServices];
-                                            updated[idx].duration = e.target.value.replace(/\D/g, "");
-                                            setWizardMaleServices(updated);
-                                          }}
-                                          className="w-12 px-1.5 py-0.5 border rounded bg-gray-50 text-center font-bold text-gray-700 focus:bg-white"
-                                        />
-                                        <span>דק׳</span>
-                                      </div>
-                                    </div>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Female services editor */}
-                        {wizardCategories.female && (
-                          <div className="space-y-3">
-                            <span className="text-xs font-black text-brand-purple block text-right">👩 שירותי נשים זמינים:</span>
-                            <div className="space-y-2 max-h-[220px] overflow-y-auto pr-1">
-                              {wizardFemaleServices.map((s, idx) => (
-                                <div key={s.id || idx} className="p-3 bg-white border border-gray-150 rounded-xl flex flex-wrap items-center justify-between gap-3 text-right">
-                                  <div className="flex items-center gap-2.5">
-                                    <input
-                                      type="checkbox"
-                                      checked={s.enabled}
-                                      onChange={(e) => {
-                                        const updated = [...wizardFemaleServices];
-                                        updated[idx].enabled = e.target.checked;
-                                        setWizardFemaleServices(updated);
-                                      }}
-                                      className="w-4 h-4 text-brand-purple rounded border-gray-300 focus:ring-brand-purple cursor-pointer"
-                                    />
-                                    <span className="text-xs font-bold text-gray-800">{s.name}</span>
-                                  </div>
-
-                                  {s.enabled && (
-                                    <div className="flex items-center gap-2 font-mono text-xs">
-                                      <div className="flex items-center gap-1">
-                                        <span className="text-gray-400 text-[10px]">מחיר:</span>
-                                        <input
-                                          type="text"
-                                          value={s.price}
-                                          onChange={(e) => {
-                                            const updated = [...wizardFemaleServices];
-                                            updated[idx].price = e.target.value.replace(/\D/g, "");
-                                            setWizardFemaleServices(updated);
-                                          }}
-                                          className="w-14 px-1.5 py-0.5 border rounded bg-gray-50 text-center font-bold text-gray-700 focus:bg-white"
-                                        />
-                                        <span>₪</span>
-                                      </div>
-                                      <div className="flex items-center gap-1">
-                                        <span className="text-gray-400 text-[10px] mr-1">זמן:</span>
-                                        <input
-                                          type="text"
-                                          value={s.duration}
-                                          onChange={(e) => {
-                                            const updated = [...wizardFemaleServices];
-                                            updated[idx].duration = e.target.value.replace(/\D/g, "");
-                                            setWizardFemaleServices(updated);
-                                          }}
-                                          className="w-12 px-1.5 py-0.5 border rounded bg-gray-50 text-center font-bold text-gray-700 focus:bg-white"
-                                        />
-                                        <span>דק׳</span>
-                                      </div>
-                                    </div>
-                                  )}
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* Inline Custom Service Adding Form */}
-                        <div className="p-4 border border-dashed rounded-2xl bg-gray-50/50 space-y-3">
-                          <span className="text-xs font-bold text-gray-800 block text-right">➕ הוסף שירות מותאם אישית חדש לעובד זה:</span>
-                          
-                          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-right text-xs">
-                            <div className="space-y-1">
-                              <label className="text-[10px] text-gray-500">קטגוריה:</label>
-                              <select
-                                value={wizardCustomService.category}
-                                onChange={(e) => setWizardCustomService({ ...wizardCustomService, category: e.target.value as "male" | "female" })}
-                                className="w-full px-2 py-1.5 border rounded-lg bg-white"
-                              >
-                                <option value="male">גברים 👨</option>
-                                <option value="female">נשים 👩</option>
-                              </select>
-                            </div>
-                            <div className="space-y-1 sm:col-span-2">
-                              <label className="text-[10px] text-gray-500">שם השירות:</label>
-                              <input
-                                type="text"
-                                placeholder="למשל: תספורת פייד ייחודית"
-                                value={wizardCustomService.name}
-                                onChange={(e) => setWizardCustomService({ ...wizardCustomService, name: e.target.value })}
-                                className="w-full px-2 py-1.5 border rounded-lg bg-white font-bold"
-                              />
-                            </div>
-                            <div className="space-y-1">
-                              <label className="text-[10px] text-gray-500">מחיר (₪):</label>
-                              <input
-                                type="text"
-                                placeholder="120"
-                                value={wizardCustomService.price}
-                                onChange={(e) => setWizardCustomService({ ...wizardCustomService, price: e.target.value.replace(/\D/g, "") })}
-                                className="w-full px-2 py-1.5 border rounded-lg bg-white text-center font-mono"
-                              />
-                            </div>
-                            <div className="space-y-1">
-                              <label className="text-[10px] text-gray-500">זמן (דקות):</label>
-                              <input
-                                type="text"
-                                placeholder="35"
-                                value={wizardCustomService.duration}
-                                onChange={(e) => setWizardCustomService({ ...wizardCustomService, duration: e.target.value.replace(/\D/g, "") })}
-                                className="w-full px-2 py-1.5 border rounded-lg bg-white text-center font-mono"
-                              />
-                            </div>
-                            <div className="sm:col-span-4 text-left pt-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (!wizardCustomService.name.trim() || !wizardCustomService.price || !wizardCustomService.duration) {
-                                    alert("נא למלא שם שירות, מחיר וזמן");
-                                    return;
-                                  }
-                                  const newItem = {
-                                    id: `custom_${Date.now()}`,
-                                    name: wizardCustomService.name,
-                                    price: wizardCustomService.price,
-                                    duration: wizardCustomService.duration,
-                                    enabled: true,
-                                    desc: wizardCustomService.desc || "שירות מותאם אישית מיוחד"
-                                  };
-                                  if (wizardCustomService.category === "male") {
-                                    setWizardMaleServices([...wizardMaleServices, newItem]);
-                                  } else {
-                                    setWizardFemaleServices([...wizardFemaleServices, newItem]);
-                                  }
-                                  // Reset inline form
-                                  setWizardCustomService({
-                                    category: "male",
-                                    name: "",
-                                    price: "",
-                                    duration: "",
-                                    desc: ""
-                                  });
-                                  setServiceSuccess("השירות המותאם אישית התווסף בהצלחה לרשימה הזמנית של העובד!");
-                                  setTimeout(() => setServiceSuccess(""), 3000);
-                                }}
-                                className="px-3 py-1.5 bg-brand-purple hover:bg-brand-purple/90 text-white text-[11px] font-bold rounded-lg cursor-pointer"
-                              >
-                                הוסף שירות זה לרשימה 🎯
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Action buttons */}
-                        <div className="flex flex-row justify-between items-center pt-4 border-t gap-3">
-                          <button
-                            type="button"
-                            onClick={() => setAddStaffStep(1)}
-                            className="px-4 py-2 border border-gray-250 hover:bg-gray-100 text-gray-600 rounded-xl text-xs font-bold cursor-pointer"
-                          >
-                            ⬅️ חזור לשלב 1
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={authorizedUser?.role === 'SUPER_ADMIN' && isEditModeActive ? false : userFormLoading}
-                            onClick={async () => {
-                              try {
-                                setUserFormLoading(true);
-                                setUserFormError("");
-                                setUserFormSuccess("");
-
-                                // Filter active services and map fields correctly
-                                const activeMale = wizardMaleServices
-                                  .filter(s => s.enabled)
-                                  .map(s => ({
-                                    id: s.id,
-                                    name: s.name,
-                                    price: Number(s.price),
-                                    duration: Number(s.duration),
-                                    desc: s.desc || "מחיר קבוע לכל סוגי השיער"
-                                  }));
-
-                                const activeFemale = wizardFemaleServices
-                                  .filter(s => s.enabled)
-                                  .map(s => ({
-                                    id: s.id,
-                                    name: s.name,
-                                    priceBase: Number(s.price),
-                                    durationBase: Number(s.duration),
-                                    desc: s.desc || "אין תיאור נוסף"
-                                  }));
-
-                                await inviteStaff({
-                                  name: newUserForm.name,
-                                  email: newUserForm.email,
-                                  role: newUserForm.role === "admin" ? "manager" : "staff",
-                                  services: [
-                                    ...activeMale.map((service) => ({
-                                      category: "male" as const,
-                                      name: service.name,
-                                      priceAgorot: service.price * 100,
-                                      durationMinutes: service.duration,
-                                      description: service.desc,
-                                    })),
-                                    ...activeFemale.map((service) => ({
-                                      category: "female" as const,
-                                      name: service.name,
-                                      priceAgorot: service.priceBase * 100,
-                                      durationMinutes: service.durationBase,
-                                      description: service.desc,
-                                    })),
-                                  ],
-                                });
-                                setUserFormSuccess(
-                                  `העובד "${newUserForm.name}" נוסף ונשלחה הזמנה מאובטחת ל־${newUserForm.email}.`,
-                                );
-                                setNewUserForm({ name: "", email: "", role: "staff" });
-                                setAddStaffStep(1);
-                                setWizardMaleServices([]);
-                                setWizardFemaleServices([]);
-                                await fetchDashboardData();
-                              } catch (err: any) {
-                                setUserFormError(err.message || "שגיאה בחיבור לשרת");
-                              } finally {
-                                setUserFormLoading(false);
-                              }
-                            }}
-                            className="px-5 py-2.5 bg-brand-purple hover:bg-brand-purple-hover text-white rounded-xl text-xs font-bold cursor-pointer transition-colors shadow-sm disabled:opacity-50"
-                          >
-                            {userFormLoading ? "שומר נתונים..." : "שמור עובד והשלם הגדרה! 💾"}
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
               </div>
             </div>
           )}
