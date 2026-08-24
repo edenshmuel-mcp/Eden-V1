@@ -35,9 +35,9 @@ export async function signInWithEmail(email: string, password: string) {
   return data;
 }
 
-export async function signInWithDemoPin(pin: string) {
+export async function signInWithPin(pin: string) {
   requireSupabaseConfiguration();
-  const { data, error } = await supabase.functions.invoke("demo-pin-login", {
+  const { data, error } = await supabase.functions.invoke("staff-pin-login", {
     body: { pin },
   });
 

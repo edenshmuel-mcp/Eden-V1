@@ -14,7 +14,7 @@ import { faApple, faGoogle } from "@fortawesome/free-brands-svg-icons";
 import {
   requestPasswordReset,
   signInWithEmail,
-  signInWithDemoPin,
+  signInWithPin,
   signInWithProvider,
   signUpWithEmail,
   updatePassword,
@@ -116,7 +116,7 @@ export default function AuthPage({
 
     setLoading(true);
     try {
-      await signInWithDemoPin(pin);
+      await signInWithPin(pin);
       await onAuthSuccess();
     } catch (pinError) {
       setError(
@@ -356,7 +356,7 @@ export default function AuthPage({
                     <KeyRound className="pointer-events-none absolute right-4 top-1/2 h-5 w-5 -translate-y-1/2 text-[#9ca3af]" aria-hidden="true" />
                   </div>
                   <p id="admin-pin-hint" className="pt-1 text-center text-xs font-bold text-brand-purple">
-                    קוד הדגמה: 123456
+                    הזינו קוד כניסה בן 6 ספרות
                   </p>
                 </div>
               </>
