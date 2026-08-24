@@ -134,7 +134,7 @@ Deno.serve(async (request) => {
   }
 
   const technicalEmail = `staff-${crypto.randomUUID()}@mastertor.invalid`;
-  const technicalPassword = `Aa1!${crypto.randomUUID()}${crypto.randomUUID()}`;
+  const technicalPassword = `Aa1!${crypto.randomUUID()}`;
   const { data: createdUser, error: createUserError } = await admin.auth.admin.createUser({
     email: technicalEmail,
     password: technicalPassword,
@@ -144,7 +144,7 @@ Deno.serve(async (request) => {
 
   if (createUserError || !createdUser.user) {
     console.error("Technical staff account creation failed.");
-    return jsonResponse({ error: "staff_creation_failed" }, 500, allowedOrigin);
+    return jsonResponse({ error: "staff_auth_creation_failed" }, 500, allowedOrigin);
   }
 
   const { data: staffId, error: provisionError } = await admin.rpc(

@@ -24,6 +24,8 @@ const errorMessages: Record<string, string> = {
   email_rate_limited: "נשלחו יותר מדי הזמנות אימייל. יש להמתין ולנסות שוב.",
   staff_invite_failed: "לא הצלחנו ליצור את חשבון העובד או לשלוח את ההזמנה.",
   staff_creation_failed: "לא הצלחנו ליצור את חשבון העובד.",
+  staff_auth_creation_failed:
+    "לא הצלחנו ליצור את חשבון ההתחברות לעובד. אפשר לנסות שוב.",
   invalid_staff_payload: "פרטי העובד אינם תקינים.",
   invalid_staff_name: "יש להזין שם עובד תקין.",
   pin_not_unique: "קוד הכניסה כבר נמצא בשימוש בעסק. יש לבחור קוד אחר.",
