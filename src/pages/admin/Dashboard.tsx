@@ -2956,13 +2956,8 @@ export default function Dashboard({
                                   </span>
                                 )}
                               </h4>
-                              <p className="text-xs text-gray-400 mt-1">מזהה פנימי: {member.id}</p>
                             </div>
                             <Shield className="w-8 h-8 text-brand-purple/20" />
-                          </div>
-
-                          <div className="mt-6 pt-4 border-t border-gray-100 text-xs text-gray-500">
-                            הכניסה מתבצעת באמצעות חשבון מאומת. קודי PIN אינם נחשפים בממשק.
                           </div>
 
                           {authorizedUser?.role === "SUPER_ADMIN" && (
