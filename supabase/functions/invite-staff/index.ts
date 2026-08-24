@@ -1,10 +1,10 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.110.9";
-
-const corsHeaders = {
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+import {
+  corsHeaders,
+  corsPreflightResponse,
+  resolveAllowedOrigin,
+} from "../_shared/cors.ts";
 
 const jsonResponse = (
   body: Record<string, unknown>,
@@ -49,23 +49,12 @@ const mapProvisionError = (message: string | undefined) => {
 
 Deno.serve(async (request) => {
   const requestOrigin = request.headers.get("origin");
-  const configuredOrigins = (Deno.env.get("APP_ALLOWED_ORIGINS") ??
-    "http://localhost:3000,http://127.0.0.1:3000")
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-  const allowedOrigin = requestOrigin && configuredOrigins.includes(requestOrigin)
-    ? requestOrigin
-    : null;
+  const configuredOrigins = Deno.env.get("APP_ALLOWED_ORIGINS") ??
+    "http://localhost:3000,http://127.0.0.1:3000";
+  const allowedOrigin = resolveAllowedOrigin(requestOrigin, configuredOrigins);
 
   if (request.method === "OPTIONS") {
-    return new Response(null, {
-      status: allowedOrigin ? 204 : 403,
-      headers: {
-        ...corsHeaders,
-        "Access-Control-Allow-Origin": allowedOrigin ?? "null",
-      },
-    });
+    return corsPreflightResponse(allowedOrigin);
   }
 
   if (request.method !== "POST" || !allowedOrigin) {
