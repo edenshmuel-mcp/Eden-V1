@@ -77,6 +77,10 @@ export interface Staff {
   name: string;
   role: "admin" | "staff" | "SUPER_ADMIN";
   accessCode?: string;
+  bio?: string;
+  avatarUrl?: string;
+  gender?: "male" | "female";
+  avatarSource?: "automatic" | "manual";
 }
 
 interface Kpis {
@@ -101,6 +105,15 @@ const getDefaultServiceOptionIds = (service: any): string[] => {
     }
   }
   return [...firstOptionByGroup.values()];
+};
+
+const getStaffBioError = (value: string) => {
+  const normalized = value.trim();
+  if (normalized.length > 160) return "התיאור המקצועי יכול להכיל עד 160 תווים.";
+  if (/[<>\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(normalized)) {
+    return "התיאור המקצועי אינו יכול להכיל HTML או קוד.";
+  }
+  return "";
 };
 
 export default function Dashboard({
@@ -226,6 +239,8 @@ export default function Dashboard({
   const [newUserForm, setNewUserForm] = useState({
     name: "",
     role: "staff" as "owner" | "manager" | "staff",
+    gender: "" as "" | "male" | "female",
+    bio: "",
     pin: "",
     pinConfirmation: "",
   });
@@ -239,7 +254,12 @@ export default function Dashboard({
 
   // Staff editing states (for SUPER_ADMIN)
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
-  const [editingStaffForm, setEditingStaffForm] = useState({ name: "", role: "staff" });
+  const [editingStaffForm, setEditingStaffForm] = useState({
+    name: "",
+    role: "staff",
+    gender: "" as "" | "male" | "female",
+    bio: "",
+  });
   const [staffError, setStaffError] = useState("");
   const [staffSuccess, setStaffSuccess] = useState("");
 
@@ -313,6 +333,8 @@ export default function Dashboard({
     setEditingStaffForm({
       name: member.name,
       role: member.role || "staff",
+      gender: member.gender || "",
+      bio: member.bio || "",
     });
     setStaffError("");
     setStaffSuccess("");
@@ -329,10 +351,24 @@ export default function Dashboard({
       setStaffError("נא להזין שם עובד.");
       return;
     }
+    const bioError = getStaffBioError(editingStaffForm.bio);
+    if (bioError) {
+      setStaffError(bioError);
+      return;
+    }
 
     try {
-      await updateStaff(id, editingStaffForm.name);
-      setStaffSuccess("פרטי העובד עודכנו בהצלחה!");
+      const result = await updateStaff({
+        staffId: id,
+        name: editingStaffForm.name,
+        gender: editingStaffForm.gender || undefined,
+        bio: editingStaffForm.bio,
+      });
+      setStaffSuccess(
+        result.avatarPoolExhausted
+          ? "פרטי העובד עודכנו. מאגר התמונות הייחודיות מלא, ולכן יוצגו ראשי התיבות של העובד."
+          : "פרטי העובד עודכנו בהצלחה!",
+      );
       setEditingStaffId(null);
       await fetchDashboardData();
       setTimeout(() => setStaffSuccess(""), 3000);
@@ -422,6 +458,15 @@ export default function Dashboard({
       setUserFormError("קודי הכניסה אינם תואמים.");
       return;
     }
+    if (!newUserForm.gender) {
+      setUserFormError("נא לבחור מגדר לצורך התאמת תמונת הפרופיל.");
+      return;
+    }
+    const bioError = getStaffBioError(newUserForm.bio);
+    if (bioError) {
+      setUserFormError(bioError);
+      return;
+    }
     if (authorizedUser?.role === "admin" && newUserForm.role === "owner") {
       setUserFormError("למנהל אין הרשאה ליצור בעל עסק.");
       return;
@@ -431,9 +476,26 @@ export default function Dashboard({
       setUserFormLoading(true);
       setUserFormError("");
       setUserFormSuccess("");
-      await inviteStaff({ name, role: newUserForm.role, pin: newUserForm.pin });
-      setUserFormSuccess(`העובד "${name}" נוסף בהצלחה ויכול להתחבר באמצעות הקוד שהוגדר.`);
-      setNewUserForm({ name: "", role: "staff", pin: "", pinConfirmation: "" });
+      const result = await inviteStaff({
+        name,
+        role: newUserForm.role,
+        pin: newUserForm.pin,
+        gender: newUserForm.gender,
+        bio: newUserForm.bio.trim(),
+      });
+      setUserFormSuccess(
+        result.avatarPoolExhausted
+          ? `העובד "${name}" נוסף בהצלחה. מאגר התמונות הייחודיות מלא, ולכן יוצגו ראשי התיבות שלו.`
+          : `העובד "${name}" נוסף בהצלחה ויכול להתחבר באמצעות הקוד שהוגדר.`,
+      );
+      setNewUserForm({
+        name: "",
+        role: "staff",
+        gender: "",
+        bio: "",
+        pin: "",
+        pinConfirmation: "",
+      });
       await fetchDashboardData();
     } catch (err) {
       setNewUserForm((current) => ({ ...current, pin: "", pinConfirmation: "" }));
@@ -1341,7 +1403,7 @@ export default function Dashboard({
               <BookingWizard
                 userEmail={userEmail}
                 bookingMode="guest"
-                key={`wizard-${liveClientPreview}-${maleServices.length}-${femaleServiceTypesList.length}-${staff.length}`}
+                key={`wizard-${liveClientPreview}-${maleServices.length}-${femaleServiceTypesList.length}-${staff.map((member) => `${member.id}:${member.name}:${member.bio || ""}:${member.avatarUrl || ""}`).join("|")}`}
               />
             </div>
           </div>
@@ -2845,6 +2907,51 @@ export default function Dashboard({
                     </div>
 
                     <div className="space-y-1 text-right">
+                      <label htmlFor="new-staff-gender" className="text-[11px] font-black text-gray-700">
+                        מגדר
+                      </label>
+                      <select
+                        id="new-staff-gender"
+                        value={newUserForm.gender}
+                        onChange={(event) => setNewUserForm({
+                          ...newUserForm,
+                          gender: event.target.value as "" | "male" | "female",
+                        })}
+                        className="w-full px-3 py-2 border rounded-xl text-xs bg-white focus:border-brand-purple outline-none text-right font-bold"
+                        required
+                      >
+                        <option value="">בחירת מגדר</option>
+                        <option value="male">גבר</option>
+                        <option value="female">אישה</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1 text-right">
+                      <label htmlFor="new-staff-bio" className="text-[11px] font-black text-gray-700">
+                        תיאור מקצועי
+                      </label>
+                      <textarea
+                        id="new-staff-bio"
+                        rows={3}
+                        maxLength={160}
+                        placeholder="מעצב שיער מקצועי בקטלוג שירותים מותאם אישית"
+                        value={newUserForm.bio}
+                        onChange={(event) => setNewUserForm({ ...newUserForm, bio: event.target.value })}
+                        aria-invalid={newUserForm.bio.trim().length > 160}
+                        className="w-full px-3 py-2 border rounded-xl text-xs bg-white focus:border-brand-purple outline-none text-right"
+                      />
+                      <div className="flex items-start justify-between gap-3 text-[10px] text-gray-500">
+                        <span>התיאור יוצג ללקוחות מתחת לתפקיד של איש הצוות.</span>
+                        <span
+                          className={newUserForm.bio.trim().length > 160 ? "font-bold text-rose-600" : ""}
+                          dir="ltr"
+                        >
+                          {newUserForm.bio.trim().length}/160
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1 text-right">
                       <label htmlFor="new-staff-pin" className="text-[11px] font-black text-gray-700">
                         קוד כניסה בן 6 ספרות
                       </label>
@@ -2905,6 +3012,9 @@ export default function Dashboard({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 {staff.map((member) => {
                   const isEditing = editingStaffId === member.id;
+                  const canEditMember =
+                    authorizedUser?.role === "SUPER_ADMIN" ||
+                    (authorizedUser?.role === "admin" && member.role !== "SUPER_ADMIN");
                   return (
                     <div key={member.id} className="p-5 border rounded-2xl flex flex-col justify-between hover:border-brand-purple transition-all duration-300 bg-white shadow-2xs space-y-4">
                       {isEditing ? (
@@ -2918,7 +3028,54 @@ export default function Dashboard({
                               className="w-full px-2.5 py-1.5 border border-gray-200 rounded-xl text-xs text-right outline-none focus:border-brand-purple"
                             />
                           </div>
-                          
+
+                          <div className="space-y-1">
+                            <label htmlFor={`edit-staff-gender-${member.id}`} className="text-[10px] font-bold text-gray-500 block text-right">
+                              מגדר:
+                            </label>
+                            <select
+                              id={`edit-staff-gender-${member.id}`}
+                              value={editingStaffForm.gender}
+                              onChange={(event) => setEditingStaffForm({
+                                ...editingStaffForm,
+                                gender: event.target.value as "" | "male" | "female",
+                              })}
+                              className="w-full px-2.5 py-1.5 border border-gray-200 rounded-xl text-xs text-right outline-none focus:border-brand-purple bg-white"
+                            >
+                              <option value="">לא נבחר</option>
+                              <option value="male">גבר</option>
+                              <option value="female">אישה</option>
+                            </select>
+                          </div>
+
+                          <div className="space-y-1">
+                            <label htmlFor={`edit-staff-bio-${member.id}`} className="text-[10px] font-bold text-gray-500 block text-right">
+                              תיאור מקצועי:
+                            </label>
+                            <textarea
+                              id={`edit-staff-bio-${member.id}`}
+                              rows={3}
+                              maxLength={160}
+                              placeholder="מעצב שיער מקצועי בקטלוג שירותים מותאם אישית"
+                              value={editingStaffForm.bio}
+                              onChange={(event) => setEditingStaffForm({
+                                ...editingStaffForm,
+                                bio: event.target.value,
+                              })}
+                              aria-invalid={editingStaffForm.bio.trim().length > 160}
+                              className="w-full px-2.5 py-1.5 border border-gray-200 rounded-xl text-xs text-right outline-none focus:border-brand-purple"
+                            />
+                            <div className="flex items-start justify-between gap-3 text-[10px] text-gray-500">
+                              <span>התיאור יוצג ללקוחות מתחת לתפקיד של איש הצוות.</span>
+                              <span
+                                className={editingStaffForm.bio.trim().length > 160 ? "font-bold text-rose-600" : ""}
+                                dir="ltr"
+                              >
+                                {editingStaffForm.bio.trim().length}/160
+                              </span>
+                            </div>
+                          </div>
+
                           <p className="rounded-xl border border-gray-200 bg-gray-50 p-3 text-[11px] leading-relaxed text-gray-500">
                             שינוי שם העובד אינו משנה הרשאה. ההרשאות נקבעות בחשבון Supabase המאומת;
                             קוד PIN, אם העובד בוחר להגדיר אותו, נשמר כ־hash ואינו מוצג למנהלים.
@@ -2960,7 +3117,7 @@ export default function Dashboard({
                             <Shield className="w-8 h-8 text-brand-purple/20" />
                           </div>
 
-                          {authorizedUser?.role === "SUPER_ADMIN" && (
+                          {canEditMember && (
                             <div className="flex gap-2 justify-end pt-3 mt-3 border-t border-dashed border-gray-100">
                               <button
                                 onClick={() => handleStartEditStaff(member)}
@@ -2968,7 +3125,7 @@ export default function Dashboard({
                               >
                                 ערוך פרטים 📝
                               </button>
-                              {member.id !== authenticatedStaffId && (
+                              {authorizedUser?.role === "SUPER_ADMIN" && member.id !== authenticatedStaffId && (
                                 <button
                                   onClick={() => handleDeleteStaffMember(member.id, member.name)}
                                   className="px-3 py-1.5 border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold rounded-xl cursor-pointer transition-colors"

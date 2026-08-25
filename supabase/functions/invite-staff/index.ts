@@ -5,6 +5,10 @@ import {
   corsPreflightResponse,
   resolveAllowedOrigin,
 } from "../_shared/cors.ts";
+import {
+  isStaffGender,
+  normalizeProfessionalBio,
+} from "../_shared/staff-profile.ts";
 
 const jsonResponse = (
   body: Record<string, unknown>,
@@ -39,6 +43,8 @@ const mapProvisionError = (message: string | undefined) => {
     message === "invalid_pin" ||
     message === "invalid_staff_name" ||
     message === "invalid_staff_role" ||
+    message === "invalid_staff_gender" ||
+    message === "invalid_staff_bio" ||
     message === "invalid_branch" ||
     message === "invalid_auth_user"
   ) {
@@ -78,7 +84,8 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: "invalid_json" }, 400, allowedOrigin);
   }
 
-  const { businessId, branchId, name, role, pin } = payload;
+  const { businessId, branchId, name, role, pin, gender, bio } = payload;
+  const normalizedBio = normalizeProfessionalBio(bio);
   if (
     !isUuid(businessId) ||
     !isUuid(branchId) ||
@@ -86,6 +93,8 @@ Deno.serve(async (request) => {
     name.trim().length < 2 ||
     name.length > 120 ||
     !isBusinessRole(role) ||
+    !isStaffGender(gender) ||
+    !normalizedBio.ok ||
     typeof pin !== "string" ||
     !/^\d{6}$/.test(pin)
   ) {
@@ -148,7 +157,7 @@ Deno.serve(async (request) => {
   }
 
   const { data: staffId, error: provisionError } = await admin.rpc(
-    "provision_staff_with_pin",
+    "provision_staff_with_profile",
     {
       p_actor_user_id: userData.user.id,
       p_business_id: businessId,
@@ -157,6 +166,8 @@ Deno.serve(async (request) => {
       p_name: name.trim(),
       p_role: role,
       p_pin: pin,
+      p_gender: gender,
+      p_bio: normalizedBio.value,
     },
   );
 
@@ -167,5 +178,20 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: mapped.error }, mapped.status, allowedOrigin);
   }
 
-  return jsonResponse({ ok: true, staffId }, 201, allowedOrigin);
+  const provisioned = staffId as {
+    staffId?: string;
+    avatarPoolExhausted?: boolean;
+  } | null;
+
+  if (!provisioned?.staffId) {
+    const { error: cleanupError } = await admin.auth.admin.deleteUser(createdUser.user.id);
+    if (cleanupError) console.error("Technical staff account cleanup failed.");
+    return jsonResponse({ error: "staff_creation_failed" }, 500, allowedOrigin);
+  }
+
+  return jsonResponse({
+    ok: true,
+    staffId: provisioned.staffId,
+    avatarPoolExhausted: Boolean(provisioned.avatarPoolExhausted),
+  }, 201, allowedOrigin);
 });
