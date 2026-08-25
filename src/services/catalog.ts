@@ -15,6 +15,11 @@ type StaffRow = {
   avatar_url: string | null;
 };
 
+type WorkingHoursRow = {
+  staff_id: string;
+  weekday: number;
+};
+
 type ServiceRow = {
   id: string;
   category_id: string;
@@ -57,6 +62,7 @@ export async function getBookingCatalog(forceRefresh = false): Promise<BookingCa
     categoriesResult,
     servicesResult,
     staffServicesResult,
+    workingHoursResult,
     groupsResult,
     optionsResult,
   ] = await Promise.all([
@@ -93,6 +99,12 @@ export async function getBookingCatalog(forceRefresh = false): Promise<BookingCa
       .select("staff_id, service_id")
       .eq("is_active", true),
     supabase
+      .from("staff_working_hours")
+      .select("staff_id, weekday")
+      .eq("branch_id", MASTER_TOR_BRANCH_ID)
+      .eq("is_active", true)
+      .order("weekday"),
+    supabase
       .from("service_option_groups")
       .select("id, service_id, slug")
       .order("sort_order"),
@@ -110,6 +122,7 @@ export async function getBookingCatalog(forceRefresh = false): Promise<BookingCa
     categoriesResult.error,
     servicesResult.error,
     staffServicesResult.error,
+    workingHoursResult.error,
     groupsResult.error,
     optionsResult.error,
   ].forEach(throwIfError);
@@ -150,11 +163,20 @@ export async function getBookingCatalog(forceRefresh = false): Promise<BookingCa
     }),
   );
 
+  const workingWeekdaysByStaff: Record<string, number[]> = {};
+  for (const row of (workingHoursResult.data || []) as WorkingHoursRow[]) {
+    workingWeekdaysByStaff[row.staff_id] ||= [];
+    if (!workingWeekdaysByStaff[row.staff_id].includes(row.weekday)) {
+      workingWeekdaysByStaff[row.staff_id].push(row.weekday);
+    }
+  }
+
   const staff: BookingStaff[] = ((staffResult.data || []) as StaffRow[]).map((row) => ({
     id: row.id,
     name: row.display_name,
     bio: row.bio || undefined,
     avatarUrl: row.avatar_url || undefined,
+    workingWeekdays: workingWeekdaysByStaff[row.id] || [],
   }));
 
   const staffServiceIds: Record<string, string[]> = {};

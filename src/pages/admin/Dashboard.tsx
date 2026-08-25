@@ -35,6 +35,7 @@ import {
   MASTER_TOR_BRANCH_ID,
   MASTER_TOR_BUSINESS_ID,
 } from "../../lib/constants";
+import { filterAppointmentsByStaff } from "../../lib/staff-schedule";
 import { getPublicErrorMessage } from "../../services/errors";
 import BrandDatePicker from "../../components/ui/BrandDatePicker";
 import BrandTimePicker from "../../components/ui/BrandTimePicker";
@@ -67,6 +68,7 @@ export interface Appointment {
   time: string;
   status: "pending" | "approved" | "completed";
   isWaitlist: boolean;
+  isDummy?: boolean;
   warnDuplicity: boolean;
   createdAt: string;
   customerGender?: "male" | "female" | "unknown";
@@ -827,12 +829,18 @@ export default function Dashboard({
     ? appointments.filter(a => a.staffId === authorizedUser.id)
     : appointments;
 
-  // Filter appointments for KPI calculations based on selected staff member
-  const kpiFilteredAppointments = authorizedUser?.role === "staff"
-    ? appointments.filter(a => a.staffId === authorizedUser.id)
+  const calendarStaffId = authorizedUser?.role === "staff"
+    ? authorizedUser.id
     : selectedStaffFilter === "all"
-      ? appointments
-      : appointments.filter(a => a.staffId === selectedStaffFilter);
+      ? null
+      : selectedStaffFilter;
+  const calendarAppointments = filterAppointmentsByStaff<Appointment>(
+    appointments,
+    calendarStaffId,
+  );
+
+  // Filter appointments for KPI calculations based on selected staff member
+  const kpiFilteredAppointments = calendarAppointments;
 
   // Filter and Search clients
   const filteredCustomers = customers.filter(c => {
@@ -885,7 +893,7 @@ export default function Dashboard({
 
   // Calculate day performance for Calendar view
   const todayStr = new Date().toISOString().split("T")[0];
-  const todayAppointments = filteredAppointments.filter(a => a.date === todayStr);
+  const todayAppointments = calendarAppointments.filter(a => a.date === todayStr);
 
   // Dynamic KPI Overrides - computes and re-filters the Monthly Revenue, Approval Rate, and Appointment Counts cards instantly
   const currentMonth = new Date().getMonth();
@@ -1006,7 +1014,7 @@ export default function Dashboard({
 
   const getSlotStatus = (dayStr: string, timeSlot: string) => {
     const slotMinutes = parseTimeToMinutes(timeSlot);
-    const dayApps = [...filteredAppointments].filter(app => app.date === dayStr && !app.isWaitlist);
+    const dayApps = [...calendarAppointments].filter(app => app.date === dayStr && !app.isWaitlist);
 
     // Starting exactly in this slot window [slotMinutes, slotMinutes + 30)
     const startingApp = dayApps.find(app => {

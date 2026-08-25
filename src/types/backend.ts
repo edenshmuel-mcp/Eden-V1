@@ -25,6 +25,7 @@ export interface BookingStaff {
   name: string;
   bio?: string;
   avatarUrl?: string;
+  workingWeekdays: number[];
 }
 
 export interface BookingOption {

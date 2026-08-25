@@ -289,6 +289,8 @@ export async function saveStaffHours(staffId: string, hours: any[]) {
       .in("weekday", disabledDays);
     throwIfError(error);
   }
+
+  clearCatalogCache();
 }
 
 export async function toggleCustomerVip(customerId: string, currentValue: boolean) {
