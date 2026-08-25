@@ -64,10 +64,9 @@ export default function StepStaff({
   stylistsList,
   loading = false,
 }: StepStaffProps) {
-  const displayStylists = (stylistsList || []).map((staff, index) => ({
+  const displayStylists = (stylistsList || []).map((staff) => ({
     id: staff.id,
     name: staff.name,
-    role: index === 0 ? "ספר ראשי ומייסד" : "מעצב שיער בצוות",
     avatarUrl: staff.avatarUrl,
     description: staff.bio?.trim() || undefined,
   }));
@@ -112,7 +111,6 @@ export default function StepStaff({
               <StylistAvatar id={st.id} name={st.name} avatarUrl={st.avatarUrl} />
               <span className="staff-selection-card__copy">
                 <strong>{st.name}</strong>
-                <small>{st.role}</small>
                 {st.description && <span>{st.description}</span>}
               </span>
               <span className="selection-indicator" aria-hidden="true">
