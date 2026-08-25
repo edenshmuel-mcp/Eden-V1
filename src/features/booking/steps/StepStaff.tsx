@@ -10,8 +10,13 @@ export interface Stylist {
   name: string;
   role?: string;
   avatarUrl?: string;
-  description: string;
+  description?: string;
 }
+
+const legacyStaffPortraits: Record<string, string> = {
+  "33333333-3333-4333-8333-333333333333": matanPortrait,
+  "44444444-4444-4444-8444-444444444444": naorPortrait,
+};
 
 interface StepStaffProps {
   selectedStylist: string;
@@ -22,19 +27,32 @@ interface StepStaffProps {
 }
 
 function StylistAvatar({
+  id,
   name,
   avatarUrl,
-  index,
 }: {
+  id: string;
   name: string;
   avatarUrl?: string;
-  index: number;
 }) {
-  const portrait = avatarUrl || (index % 2 === 0 ? matanPortrait : naorPortrait);
+  const portrait = avatarUrl || legacyStaffPortraits[id];
+  const initials = name
+    .trim()
+    .split(/\s+/u)
+    .slice(0, 2)
+    .map((part) => part.slice(0, 1))
+    .join("") || "?";
+
   return (
     <span className="stylist-avatar" aria-hidden="true">
-      <img src={portrait} alt="" width="144" height="144" loading="lazy" />
-      <small>{name.slice(0, 1)}</small>
+      {portrait ? (
+        <>
+          <img src={portrait} alt="" width="144" height="144" loading="lazy" />
+          <small>{name.slice(0, 1)}</small>
+        </>
+      ) : (
+        <span className="stylist-avatar__initials">{initials}</span>
+      )}
     </span>
   );
 }
@@ -46,13 +64,11 @@ export default function StepStaff({
   stylistsList,
   loading = false,
 }: StepStaffProps) {
-  const displayStylists = (stylistsList || []).map((staff, index) => ({
+  const displayStylists = (stylistsList || []).map((staff) => ({
     id: staff.id,
     name: staff.name,
-    role: index === 0 ? "ספר ראשי ומייסד" : "מעצב שיער בצוות",
     avatarUrl: staff.avatarUrl,
-    description:
-      staff.bio || "מעצב שיער מקצועי בקטלוג שירותים מותאם אישית",
+    description: staff.bio?.trim() || undefined,
   }));
 
   return (
@@ -65,7 +81,7 @@ export default function StepStaff({
       <div className="staff-stories" aria-hidden="true">
         {displayStylists.map((st, index) => (
           <div key={st.id} className={selectedStylist === st.id ? "is-selected" : ""}>
-            <StylistAvatar name={st.name} avatarUrl={st.avatarUrl} index={index} />
+            <StylistAvatar id={st.id} name={st.name} avatarUrl={st.avatarUrl} />
             <span>{st.name}</span>
           </div>
         ))}
@@ -92,11 +108,10 @@ export default function StepStaff({
               className={`staff-selection-card ${isSelected ? "is-selected" : ""}`}
               aria-pressed={isSelected}
             >
-              <StylistAvatar name={st.name} avatarUrl={st.avatarUrl} index={index} />
+              <StylistAvatar id={st.id} name={st.name} avatarUrl={st.avatarUrl} />
               <span className="staff-selection-card__copy">
                 <strong>{st.name}</strong>
-                <small>{st.role}</small>
-                <span>{st.description}</span>
+                {st.description && <span>{st.description}</span>}
               </span>
               <span className="selection-indicator" aria-hidden="true">
                 {isSelected && <FontAwesomeIcon icon={faCheck} />}

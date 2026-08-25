@@ -24,6 +24,7 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
     appointmentsResult,
     customersResult,
     staffResult,
+    staffProfilesResult,
     hoursResult,
     timeOffResult,
   ] = await Promise.all([
@@ -57,6 +58,11 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
       p_business_id: MASTER_TOR_BUSINESS_ID,
     }),
     supabase
+      .from("staff_profiles")
+      .select("id, bio, avatar_url, gender, avatar_source")
+      .eq("business_id", MASTER_TOR_BUSINESS_ID)
+      .eq("is_active", true),
+    supabase
       .from("staff_working_hours")
       .select("staff_id, weekday, starts_at, ends_at, is_active")
       .eq("branch_id", MASTER_TOR_BRANCH_ID)
@@ -72,6 +78,7 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
     ["appointments", appointmentsResult.error],
     ["customers", customersResult.error],
     ["staff", staffResult.error],
+    ["staff_profiles", staffProfilesResult.error],
     ["working_hours", hoursResult.error],
     ["time_off", timeOffResult.error],
   ] as const;
@@ -174,18 +181,28 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
     };
   });
 
-  const staff = ((staffResult.data || []) as any[]).map((row) => ({
-    id: row.id,
-    name: row.display_name,
-    role:
-      row.role === "owner"
-        ? "SUPER_ADMIN"
-        : row.role === "manager"
-          ? "admin"
-          : "staff",
-    accessCode: "••••••",
-    accountLinked: row.account_linked,
-  }));
+  const profileDetails = new Map(
+    ((staffProfilesResult.data || []) as any[]).map((row) => [row.id, row]),
+  );
+  const staff = ((staffResult.data || []) as any[]).map((row) => {
+    const details = profileDetails.get(row.id) as any;
+    return {
+      id: row.id,
+      name: row.display_name,
+      role:
+        row.role === "owner"
+          ? "SUPER_ADMIN"
+          : row.role === "manager"
+            ? "admin"
+            : "staff",
+      accessCode: "••••••",
+      accountLinked: row.account_linked,
+      bio: details?.bio || "",
+      avatarUrl: details?.avatar_url || undefined,
+      gender: details?.gender || undefined,
+      avatarSource: details?.avatar_source || undefined,
+    };
+  });
 
   const staffHours: Record<string, any[]> = {};
   for (const member of staff) {
@@ -368,15 +385,10 @@ export async function createStaff(input: { name: string; serviceIds: string[] })
 
 export async function inviteStaff(input: {
   name: string;
-  email: string;
-  role: "manager" | "staff";
-  services: Array<{
-    category: "male" | "female";
-    name: string;
-    priceAgorot: number;
-    durationMinutes: number;
-    description?: string;
-  }>;
+  role: "owner" | "manager" | "staff";
+  pin: string;
+  gender: "male" | "female";
+  bio?: string;
 }) {
   const { data, error } = await supabase.functions.invoke("invite-staff", {
     body: {
@@ -395,16 +407,31 @@ export async function inviteStaff(input: {
   }
 
   clearCatalogCache();
-  return data.staffId as string;
+  return {
+    staffId: data.staffId as string,
+    avatarPoolExhausted: Boolean(data.avatarPoolExhausted),
+  };
 }
 
-export async function updateStaff(staffId: string, name: string) {
-  const { error } = await supabase
-    .from("staff_profiles")
-    .update({ display_name: name.trim() })
-    .eq("id", staffId);
+export async function updateStaff(input: {
+  staffId: string;
+  name: string;
+  gender?: "male" | "female";
+  bio?: string;
+}) {
+  const { data, error } = await supabase.rpc("update_staff_profile_details", {
+    p_staff_id: input.staffId,
+    p_name: input.name.trim(),
+    p_gender: input.gender || null,
+    p_bio: input.bio?.trim() || null,
+  });
   throwIfError(error);
   clearCatalogCache();
+  return {
+    avatarPoolExhausted: Boolean(
+      (data as { avatarPoolExhausted?: boolean } | null)?.avatarPoolExhausted,
+    ),
+  };
 }
 
 export async function deactivateStaff(staffId: string) {

@@ -1,10 +1,14 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2.110.9";
-
-const corsHeaders = {
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+import {
+  corsHeaders,
+  corsPreflightResponse,
+  resolveAllowedOrigin,
+} from "../_shared/cors.ts";
+import {
+  isStaffGender,
+  normalizeProfessionalBio,
+} from "../_shared/staff-profile.ts";
 
 const jsonResponse = (
   body: Record<string, unknown>,
@@ -25,55 +29,47 @@ const isUuid = (value: unknown): value is string =>
   typeof value === "string" &&
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 
-type StaffServiceInput = {
-  category: "male" | "female";
-  name: string;
-  priceAgorot: number;
-  durationMinutes: number;
-  description?: string;
-};
+type BusinessRole = "owner" | "manager" | "staff";
 
-const isStaffService = (value: unknown): value is StaffServiceInput => {
-  if (!value || typeof value !== "object") return false;
-  const service = value as Record<string, unknown>;
-  return (
-    (service.category === "male" || service.category === "female") &&
-    typeof service.name === "string" &&
-    service.name.trim().length >= 2 &&
-    service.name.length <= 120 &&
-    Number.isInteger(service.priceAgorot) &&
-    Number(service.priceAgorot) >= 0 &&
-    Number.isInteger(service.durationMinutes) &&
-    Number(service.durationMinutes) >= 5 &&
-    Number(service.durationMinutes) <= 720 &&
-    (service.description === undefined ||
-      (typeof service.description === "string" && service.description.length <= 1000))
-  );
+const isBusinessRole = (value: unknown): value is BusinessRole =>
+  value === "owner" || value === "manager" || value === "staff";
+
+const mapProvisionError = (message: string | undefined) => {
+  if (message === "permission_denied") return { error: message, status: 403 };
+  if (message === "pin_not_unique" || message === "cannot_change_owner") {
+    return { error: message, status: 409 };
+  }
+  if (
+    message === "invalid_pin" ||
+    message === "invalid_staff_name" ||
+    message === "invalid_staff_role" ||
+    message === "invalid_staff_gender" ||
+    message === "invalid_staff_bio" ||
+    message === "invalid_branch" ||
+    message === "invalid_auth_user"
+  ) {
+    return { error: message, status: 400 };
+  }
+  return { error: "staff_creation_failed", status: 500 };
 };
 
 Deno.serve(async (request) => {
   const requestOrigin = request.headers.get("origin");
-  const configuredOrigins = (Deno.env.get("APP_ALLOWED_ORIGINS") ??
-    "http://localhost:3000,http://127.0.0.1:3000")
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-  const allowedOrigin = requestOrigin && configuredOrigins.includes(requestOrigin)
-    ? requestOrigin
-    : null;
+  const configuredOrigins = Deno.env.get("APP_ALLOWED_ORIGINS") ??
+    "http://localhost:3000,http://127.0.0.1:3000";
+  const allowedOrigin = resolveAllowedOrigin(requestOrigin, configuredOrigins);
 
   if (request.method === "OPTIONS") {
-    return new Response(null, {
-      status: allowedOrigin ? 204 : 403,
-      headers: {
-        ...corsHeaders,
-        "Access-Control-Allow-Origin": allowedOrigin ?? "null",
-      },
-    });
+    return corsPreflightResponse(allowedOrigin);
   }
 
   if (request.method !== "POST" || !allowedOrigin) {
     return jsonResponse({ error: "request_not_allowed" }, 403, allowedOrigin);
+  }
+
+  const contentLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(contentLength) && contentLength > 4096) {
+    return jsonResponse({ error: "invalid_staff_payload" }, 413, allowedOrigin);
   }
 
   const authorization = request.headers.get("authorization");
@@ -88,27 +84,25 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: "invalid_json" }, 400, allowedOrigin);
   }
 
-  const { businessId, branchId, name, email, role, services } = payload;
-  const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
-
+  const { businessId, branchId, name, role, pin, gender, bio } = payload;
+  const normalizedBio = normalizeProfessionalBio(bio);
   if (
     !isUuid(businessId) ||
     !isUuid(branchId) ||
     typeof name !== "string" ||
     name.trim().length < 2 ||
     name.length > 120 ||
-    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) ||
-    (role !== "manager" && role !== "staff") ||
-    !Array.isArray(services) ||
-    services.length > 50 ||
-    !services.every(isStaffService)
+    !isBusinessRole(role) ||
+    !isStaffGender(gender) ||
+    !normalizedBio.ok ||
+    typeof pin !== "string" ||
+    !/^\d{6}$/.test(pin)
   ) {
     return jsonResponse({ error: "invalid_staff_payload" }, 400, allowedOrigin);
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  const appUrl = Deno.env.get("APP_URL") ?? allowedOrigin;
   if (!supabaseUrl || !serviceRoleKey) {
     console.error("Missing Supabase Edge Function runtime secrets.");
     return jsonResponse({ error: "server_configuration_error" }, 500, allowedOrigin);
@@ -128,109 +122,76 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: "session_expired" }, 401, allowedOrigin);
   }
 
-  const { data: ownerMembership, error: membershipError } = await admin
+  const { data: actorMembership, error: membershipError } = await admin
     .from("business_memberships")
     .select("role")
     .eq("business_id", businessId)
     .eq("user_id", userData.user.id)
-    .eq("role", "owner")
     .eq("is_active", true)
     .maybeSingle();
 
   if (membershipError) {
-    console.error("Owner membership check failed:", membershipError.message);
-    return jsonResponse({ error: "staff_invite_failed" }, 500, allowedOrigin);
+    console.error("Staff creator membership check failed.");
+    return jsonResponse({ error: "staff_creation_failed" }, 500, allowedOrigin);
   }
-  if (!ownerMembership) {
+  if (
+    !actorMembership ||
+    (actorMembership.role !== "owner" && actorMembership.role !== "manager") ||
+    (actorMembership.role === "manager" && role === "owner")
+  ) {
     return jsonResponse({ error: "permission_denied" }, 403, allowedOrigin);
   }
 
-  const { data: usersPage, error: listUsersError } = await admin.auth.admin.listUsers({
-    page: 1,
-    perPage: 1000,
+  const technicalEmail = `staff-${crypto.randomUUID()}@mastertor.invalid`;
+  const technicalPassword = `Aa1!${crypto.randomUUID()}`;
+  const { data: createdUser, error: createUserError } = await admin.auth.admin.createUser({
+    email: technicalEmail,
+    password: technicalPassword,
+    email_confirm: true,
+    user_metadata: { full_name: name.trim() },
   });
-  if (listUsersError) {
-    console.error("Auth user lookup failed:", listUsersError.message);
-    return jsonResponse({ error: "staff_invite_failed" }, 500, allowedOrigin);
-  }
 
-  let invitedUser = usersPage.users.find(
-    (candidate) => candidate.email?.toLowerCase() === normalizedEmail,
-  );
-  let invitationSent = false;
-
-  if (!invitedUser) {
-    const { data: invitation, error: invitationError } =
-      await admin.auth.admin.inviteUserByEmail(normalizedEmail, {
-        data: { full_name: name.trim() },
-        redirectTo: `${appUrl.replace(/\/$/, "")}/`,
-      });
-    if (invitationError || !invitation.user) {
-      console.error("Auth invitation failed:", invitationError?.message);
-      return jsonResponse(
-        { error: invitationError?.status === 429 ? "email_rate_limited" : "staff_invite_failed" },
-        invitationError?.status === 429 ? 429 : 400,
-        allowedOrigin,
-      );
-    }
-    invitedUser = invitation.user;
-    invitationSent = true;
-  }
-
-  const { data: existingTargetMembership, error: targetMembershipError } = await admin
-    .from("business_memberships")
-    .select("role")
-    .eq("business_id", businessId)
-    .eq("user_id", invitedUser.id)
-    .eq("is_active", true)
-    .maybeSingle();
-  if (targetMembershipError) {
-    console.error("Target membership lookup failed:", targetMembershipError.message);
-    return jsonResponse({ error: "staff_invite_failed" }, 500, allowedOrigin);
-  }
-  if (existingTargetMembership?.role === "owner") {
-    return jsonResponse({ error: "cannot_change_owner" }, 409, allowedOrigin);
-  }
-
-  const existingAppMetadata =
-    invitedUser.app_metadata && typeof invitedUser.app_metadata === "object"
-      ? invitedUser.app_metadata
-      : {};
-  const existingBusinessRoles =
-    existingAppMetadata.business_roles &&
-      typeof existingAppMetadata.business_roles === "object"
-      ? existingAppMetadata.business_roles as Record<string, unknown>
-      : {};
-
-  const { error: metadataError } = await admin.auth.admin.updateUserById(invitedUser.id, {
-    app_metadata: {
-      ...existingAppMetadata,
-      business_roles: {
-        ...existingBusinessRoles,
-        [businessId]: role,
-      },
-    },
-  });
-  if (metadataError) {
-    console.error("Auth app_metadata update failed:", metadataError.message);
-    return jsonResponse({ error: "staff_invite_failed" }, 500, allowedOrigin);
+  if (createUserError || !createdUser.user) {
+    console.error("Technical staff account creation failed.");
+    return jsonResponse({ error: "staff_auth_creation_failed" }, 500, allowedOrigin);
   }
 
   const { data: staffId, error: provisionError } = await admin.rpc(
-    "provision_invited_staff",
+    "provision_staff_with_profile",
     {
+      p_actor_user_id: userData.user.id,
       p_business_id: businessId,
       p_branch_id: branchId,
-      p_user_id: invitedUser.id,
+      p_user_id: createdUser.user.id,
       p_name: name.trim(),
       p_role: role,
-      p_services: services,
+      p_pin: pin,
+      p_gender: gender,
+      p_bio: normalizedBio.value,
     },
   );
+
   if (provisionError) {
-    console.error("Staff provisioning failed:", provisionError.code, provisionError.message);
-    return jsonResponse({ error: "staff_invite_failed" }, 500, allowedOrigin);
+    const { error: cleanupError } = await admin.auth.admin.deleteUser(createdUser.user.id);
+    if (cleanupError) console.error("Technical staff account cleanup failed.");
+    const mapped = mapProvisionError(provisionError.message);
+    return jsonResponse({ error: mapped.error }, mapped.status, allowedOrigin);
   }
 
-  return jsonResponse({ ok: true, staffId, invitationSent }, 201, allowedOrigin);
+  const provisioned = staffId as {
+    staffId?: string;
+    avatarPoolExhausted?: boolean;
+  } | null;
+
+  if (!provisioned?.staffId) {
+    const { error: cleanupError } = await admin.auth.admin.deleteUser(createdUser.user.id);
+    if (cleanupError) console.error("Technical staff account cleanup failed.");
+    return jsonResponse({ error: "staff_creation_failed" }, 500, allowedOrigin);
+  }
+
+  return jsonResponse({
+    ok: true,
+    staffId: provisioned.staffId,
+    avatarPoolExhausted: Boolean(provisioned.avatarPoolExhausted),
+  }, 201, allowedOrigin);
 });
