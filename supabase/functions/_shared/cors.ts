@@ -5,7 +5,7 @@ export const corsHeaders = {
 };
 
 const masterTorPreviewHostname =
-  /^mastertor-git-[a-z0-9]+(?:-[a-z0-9]+)*-eden-shmuel\.vercel\.app$/;
+  /^mastertor-(?:git-[a-z0-9]+(?:-[a-z0-9]+)*|[a-z0-9]{8,32})-eden-shmuel\.vercel\.app$/;
 
 export const isMasterTorVercelPreviewOrigin = (origin: string) => {
   try {

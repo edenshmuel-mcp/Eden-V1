@@ -9,6 +9,8 @@ const previousPreviewOrigin =
   "https://mastertor-git-codex-reduce-hero-title-size-eden-shmuel.vercel.app";
 const currentPreviewOrigin =
   "https://mastertor-git-codex-manager-add-staff-eden-shmuel.vercel.app";
+const immutablePreviewOrigin =
+  "https://mastertor-o5sqrpvug-eden-shmuel.vercel.app";
 const futurePreviewOrigin =
   "https://mastertor-git-future-review-eden-shmuel.vercel.app";
 const configuredOrigins = `${productionOrigin},${previousPreviewOrigin}`;
@@ -36,8 +38,14 @@ Deno.test("configured Production and previous Preview origins remain allowed", (
   }
 });
 
-Deno.test("current and future MasterTor Preview origins are allowed", () => {
-  for (const origin of [currentPreviewOrigin, futurePreviewOrigin]) {
+Deno.test("current, immutable, and future MasterTor Preview origins are allowed", () => {
+  for (
+    const origin of [
+      currentPreviewOrigin,
+      immutablePreviewOrigin,
+      futurePreviewOrigin,
+    ]
+  ) {
     assertEquals(
       isMasterTorVercelPreviewOrigin(origin),
       true,
@@ -57,6 +65,9 @@ Deno.test("spoofed, unrelated, and malformed origins are rejected", () => {
     "https://other-project-git-review-eden-shmuel.vercel.app",
     "https://mastertor-admin-git-review-eden-shmuel.vercel.app",
     "https://mastertor-git-review-eden-shmuel.vercel.app.attacker.example",
+    "https://mastertor-o5sqrpvug-other-team.vercel.app",
+    "https://other-project-o5sqrpvug-eden-shmuel.vercel.app",
+    "https://mastertor-o5sqrpvug-eden-shmuel.vercel.app.attacker.example",
     "http://mastertor-git-review-eden-shmuel.vercel.app",
     "https://mastertor-git-review-eden-shmuel.vercel.app/path",
     "https://mastertor-git-review-eden-shmuel.vercel.app?query=1",
