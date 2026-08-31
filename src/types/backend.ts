@@ -49,6 +49,12 @@ export interface BookingService {
   options: BookingOption[];
 }
 
+export interface BookingStaffService {
+  serviceId: string;
+  priceOverrideAgorot: number | null;
+  durationOverrideMinutes: number | null;
+}
+
 export interface BookingCatalog {
   business: {
     id: string;
@@ -66,6 +72,7 @@ export interface BookingCatalog {
   staff: BookingStaff[];
   services: BookingService[];
   staffServiceIds: Record<string, string[]>;
+  staffServices: Record<string, BookingStaffService[]>;
 }
 
 export interface AppointmentView {

@@ -5,7 +5,9 @@ import type {
   BookingOption,
   BookingService,
   BookingStaff,
+  BookingStaffService,
 } from "../types/backend";
+import { getEffectiveServicesForStaff } from "../lib/staff-services";
 import { throwIfError } from "./errors";
 
 type StaffRow = {
@@ -18,6 +20,13 @@ type StaffRow = {
 type WorkingHoursRow = {
   staff_id: string;
   weekday: number;
+};
+
+type StaffServiceRow = {
+  staff_id: string;
+  service_id: string;
+  price_override_agorot: number | null;
+  duration_override_minutes: number | null;
 };
 
 type ServiceRow = {
@@ -96,7 +105,9 @@ export async function getBookingCatalog(forceRefresh = false): Promise<BookingCa
       .order("sort_order"),
     supabase
       .from("staff_services")
-      .select("staff_id, service_id")
+      .select(
+        "staff_id, service_id, price_override_agorot, duration_override_minutes",
+      )
       .eq("is_active", true),
     supabase
       .from("staff_working_hours")
@@ -180,12 +191,16 @@ export async function getBookingCatalog(forceRefresh = false): Promise<BookingCa
   }));
 
   const staffServiceIds: Record<string, string[]> = {};
-  for (const row of (staffServicesResult.data || []) as Array<{
-    staff_id: string;
-    service_id: string;
-  }>) {
+  const staffServices: Record<string, BookingStaffService[]> = {};
+  for (const row of (staffServicesResult.data || []) as StaffServiceRow[]) {
     staffServiceIds[row.staff_id] ||= [];
     staffServiceIds[row.staff_id].push(row.service_id);
+    staffServices[row.staff_id] ||= [];
+    staffServices[row.staff_id].push({
+      serviceId: row.service_id,
+      priceOverrideAgorot: row.price_override_agorot,
+      durationOverrideMinutes: row.duration_override_minutes,
+    });
   }
 
   const business = businessResult.data as {
@@ -219,6 +234,7 @@ export async function getBookingCatalog(forceRefresh = false): Promise<BookingCa
     staff,
     services,
     staffServiceIds,
+    staffServices,
   };
 
   return catalogCache;
@@ -228,10 +244,19 @@ export function clearCatalogCache() {
   catalogCache = null;
 }
 
-export async function getLegacyServicesForStaff(staffId: string) {
-  const catalog = await getBookingCatalog();
-  const allowedServiceIds = new Set(catalog.staffServiceIds[staffId] || []);
-  const services = catalog.services.filter((service) => allowedServiceIds.has(service.id));
+export function getServicesForStaff(catalog: BookingCatalog, staffId: string) {
+  return getEffectiveServicesForStaff(
+    catalog.services,
+    catalog.staffServices[staffId] || [],
+  );
+}
+
+export async function getLegacyServicesForStaff(
+  staffId: string,
+  forceRefresh = false,
+) {
+  const catalog = await getBookingCatalog(forceRefresh);
+  const services = getServicesForStaff(catalog, staffId);
 
   return {
     maleServices: services

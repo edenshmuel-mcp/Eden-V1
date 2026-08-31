@@ -39,3 +39,35 @@ export function filterAppointmentsByStaff<T extends { staffId: string }>(
   if (!staffId) return appointments;
   return appointments.filter((appointment) => appointment.staffId === staffId);
 }
+
+export type EditableWorkingDay = {
+  dayIndex: number;
+  enabled: boolean;
+  startTime: string;
+  endTime: string;
+};
+
+const WORKING_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+export function validateWorkingHours(hours: EditableWorkingDay[]) {
+  const seenDays = new Set<number>();
+
+  for (const day of hours) {
+    if (!Number.isInteger(day.dayIndex) || day.dayIndex < 0 || day.dayIndex > 6) {
+      throw new Error("invalid_working_day");
+    }
+    if (seenDays.has(day.dayIndex)) {
+      throw new Error("duplicate_working_day");
+    }
+    seenDays.add(day.dayIndex);
+
+    if (!day.enabled) continue;
+    if (
+      !WORKING_TIME_PATTERN.test(day.startTime) ||
+      !WORKING_TIME_PATTERN.test(day.endTime) ||
+      day.endTime <= day.startTime
+    ) {
+      throw new Error("invalid_working_hours_range");
+    }
+  }
+}

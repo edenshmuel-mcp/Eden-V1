@@ -2,6 +2,7 @@ import {
   filterAppointmentsByStaff,
   getUpcomingWorkingDates,
   getWeekdayForLocalDate,
+  validateWorkingHours,
 } from "../../../src/lib/staff-schedule.ts";
 
 const assertEquals = <T>(actual: T, expected: T, message: string) => {
@@ -55,4 +56,23 @@ Deno.test("calendar appointments remain isolated by stable staff id", () => {
     ["appointment-matan", "appointment-naor"],
     "the explicit all-staff view should retain both appointments",
   );
+});
+
+Deno.test("valid staff-specific working hours are accepted", () => {
+  validateWorkingHours([
+    { dayIndex: 0, enabled: true, startTime: "09:00", endTime: "18:00" },
+    { dayIndex: 5, enabled: false, startTime: "09:00", endTime: "14:00" },
+  ]);
+});
+
+Deno.test("working hours reject an end time that is not later than the start", () => {
+  let error = "";
+  try {
+    validateWorkingHours([
+      { dayIndex: 0, enabled: true, startTime: "18:00", endTime: "09:00" },
+    ]);
+  } catch (caught) {
+    error = caught instanceof Error ? caught.message : String(caught);
+  }
+  assertEquals(error, "invalid_working_hours_range", "invalid ranges must be rejected");
 });

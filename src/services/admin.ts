@@ -7,6 +7,7 @@ import {
 } from "../lib/datetime";
 import { supabase } from "../lib/supabase";
 import type { AppointmentStatus } from "../types/backend";
+import { validateWorkingHours } from "../lib/staff-schedule";
 import { clearCatalogCache, getLegacyServicesForStaff } from "./catalog";
 import { throwIfError } from "./errors";
 
@@ -255,12 +256,15 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
     staff,
     staffHours,
     services: selectedStaffId
-      ? await getLegacyServicesForStaff(selectedStaffId)
+      ? await getLegacyServicesForStaff(selectedStaffId, true)
       : null,
   };
 }
 
 export async function saveStaffHours(staffId: string, hours: any[]) {
+  if (!staffId) throw new Error("staff_required");
+  validateWorkingHours(hours);
+
   const enabledRows = hours
     .filter((day) => day.enabled)
     .map((day) => ({
@@ -328,9 +332,29 @@ export async function saveService(input: {
     is_active: true,
   };
 
-  const serviceResult = input.id
-    ? await supabase.from("services").update(values).eq("id", input.id).select("id").single()
-    : await supabase.from("services").insert(values).select("id").single();
+  if (input.id) {
+    const { error: assignmentError } = await supabase
+      .from("staff_services")
+      .upsert(
+        {
+          staff_id: input.staffId,
+          service_id: input.id,
+          price_override_agorot: values.price_agorot,
+          duration_override_minutes: values.duration_minutes,
+          is_active: true,
+        },
+        { onConflict: "staff_id,service_id" },
+      );
+    throwIfError(assignmentError);
+    clearCatalogCache();
+    return input.id;
+  }
+
+  const serviceResult = await supabase
+    .from("services")
+    .insert(values)
+    .select("id")
+    .single();
   throwIfError(serviceResult.error);
 
   const { error: assignmentError } = await supabase

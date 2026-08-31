@@ -30,6 +30,7 @@ import {
 import {
   getBookingCatalog,
   getLegacyServicesForStaff,
+  getServicesForStaff,
 } from "../../services/catalog";
 import {
   MASTER_TOR_BRANCH_ID,
@@ -252,7 +253,6 @@ export default function Dashboard({
 
   // Stylist service catalog view scoping states
   const [selectedServicesStaffId, setSelectedServicesStaffId] = useState<string>("");
-  const [serviceCategories, setServiceCategories] = useState({ male: true, female: true, combined: true });
 
   // Staff editing states (for SUPER_ADMIN)
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
@@ -273,8 +273,7 @@ export default function Dashboard({
 
     getBookingCatalog()
       .then((catalog) => {
-        const allowedIds = new Set(catalog.staffServiceIds[newAppForm.staffId] || []);
-        const available = catalog.services.filter((service) => allowedIds.has(service.id));
+        const available = getServicesForStaff(catalog, newAppForm.staffId);
         setManualServices(available);
         setNewAppForm((current) => {
           const selected =
@@ -424,9 +423,6 @@ export default function Dashboard({
       if (data.services) {
         setMaleServices(data.services.maleServices || []);
         setFemaleServiceTypesList(data.services.femaleServiceTypesList || []);
-        setServiceCategories(
-          data.services.categories || { male: true, female: true, combined: false },
-        );
       }
     } catch (err: any) {
       setError(getPublicErrorMessage(err, "כשל באחזור הנתונים מ-Supabase."));
@@ -507,31 +503,6 @@ export default function Dashboard({
     }
   };
 
-  const handleRestoreCategory = async (category: "male" | "female") => {
-    if (!selectedServicesStaffId) {
-      setServiceError("יש לבחור עובד לפני שחזור הקטגוריה.");
-      return;
-    }
-
-    try {
-      await saveService({
-        staffId: selectedServicesStaffId,
-        category,
-        name: category === "male" ? "תספורת מבוגר" : "תספורת ועיצוב קצוות",
-        price: category === "male" ? 100 : 180,
-        duration: category === "male" ? 30 : 50,
-      });
-      setServiceSuccess(
-        category === "male"
-          ? "קטגוריית גברים שוחזרה בהצלחה!"
-          : "קטגוריית נשים שוחזרה בהצלחה!",
-      );
-      setTimeout(() => setServiceSuccess(""), 3000);
-      await fetchDashboardData();
-    } catch (err) {
-      setServiceError(getPublicErrorMessage(err, "לא הצלחנו לשחזר את הקטגוריה."));
-    }
-  };
   useEffect(() => {
     if (!userEmail || !["owner", "manager", "staff"].includes(userRole || "")) {
       setAuthorizedUser(null);
@@ -2617,7 +2588,7 @@ export default function Dashboard({
                   <h3 className="font-extrabold text-[#111827] text-base">ניהול קטלוג / תפריט שירותי יופי</h3>
                   <p className="text-xs text-gray-400">הפעלה, עריכה, הוספה ומחיקת שירותים בזמן אמת</p>
                 </div>
-                {(authorizedUser.role === "admin" || authorizedUser.role === "staff" || authorizedUser.role === "SUPER_ADMIN") && (
+                {(authorizedUser.role === "admin" || authorizedUser.role === "SUPER_ADMIN") && (
                   <div className="flex gap-2">
                     <button
                       onClick={() => handleOpenAddService("male")}
@@ -2687,27 +2658,19 @@ export default function Dashboard({
                       <Scissors className="w-4 h-4" />
                       <span>שירותי גברים ({maleServices.length})</span>
                     </div>
-                    {serviceCategories.male !== false ? (
+                    {maleServices.length > 0 && authorizedUser.role !== "staff" && (
                       <button
                         onClick={() => handleDeleteCategory("male")}
                         className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[10px] font-bold rounded-lg cursor-pointer transition-all"
                       >
                         מחק קטגוריית גברים 🗑️
                       </button>
-                    ) : (
-                      <span className="text-[10px] text-rose-500 font-extrabold">(הקטגוריה נמחקה עבור עובד זה)</span>
                     )}
                   </h4>
 
-                  {serviceCategories.male === false ? (
-                    <div className="p-6 border border-dashed border-rose-200 bg-rose-50/20 rounded-2xl text-center text-xs text-rose-600 font-black flex flex-col items-center justify-center gap-2">
-                      <span>קטגוריית גברים נמחקה עבור עובד זה! לקוחות לא ייראו שירותי גברים עבורו ביומן.</span>
-                      <button
-                        onClick={() => handleRestoreCategory("male")}
-                        className="px-3 py-1 bg-white border border-rose-300 hover:bg-rose-50 text-rose-600 text-[10px] font-bold rounded-lg cursor-pointer transition-all"
-                      >
-                        שחזר קטגוריית גברים 🔄
-                      </button>
+                  {maleServices.length === 0 ? (
+                    <div className="p-6 border border-dashed border-gray-200 bg-gray-50/50 rounded-2xl text-center text-xs text-gray-500 font-bold">
+                      לא הוגדרו שירותי גברים לעובד זה.
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -2720,15 +2683,15 @@ export default function Dashboard({
                               <p className="text-xs text-gray-400 block leading-relaxed break-words">{descVal}</p>
                               <div className="flex flex-wrap items-center gap-2.5 pt-1 justify-start">
                                 <span className="bg-brand-purple/5 text-brand-purple text-[11px] font-extrabold px-2 py-0.5 rounded-lg font-mono">
-                                  ₪{s.price}
+                                  {s.price}
                                 </span>
                                 <span className="bg-gray-100 text-gray-600 text-[11px] font-extrabold px-2 py-0.5 rounded-lg font-mono">
-                                  {s.duration} דק׳
+                                  {s.duration}
                                 </span>
                               </div>
                             </div>
                             <div className="flex items-center gap-2 justify-start shrink-0 border-t sm:border-t-0 pt-3 sm:pt-0 border-gray-100 w-full sm:w-auto">
-                              {(authorizedUser.role === "admin" || authorizedUser.role === "staff" || authorizedUser.role === "SUPER_ADMIN") && (
+                              {(authorizedUser.role === "admin" || authorizedUser.role === "SUPER_ADMIN") && (
                                 <div className="flex gap-2">
                                   <button
                                     onClick={() => handleOpenEditService(s, "male")}
@@ -2759,27 +2722,19 @@ export default function Dashboard({
                       <Sparkles className="w-4 h-4" />
                       <span>שירותי נשים ({femaleServiceTypesList.length})</span>
                     </div>
-                    {serviceCategories.female !== false ? (
+                    {femaleServiceTypesList.length > 0 && authorizedUser.role !== "staff" && (
                       <button
                         onClick={() => handleDeleteCategory("female")}
                         className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[10px] font-bold rounded-lg cursor-pointer transition-all"
                       >
                         מחק קטגוריית נשים 🗑️
                       </button>
-                    ) : (
-                      <span className="text-[10px] text-rose-500 font-extrabold">(הקטגוריה נמחקה עבור עובד זה)</span>
                     )}
                   </h4>
 
-                  {serviceCategories.female === false ? (
-                    <div className="p-6 border border-dashed border-rose-200 bg-rose-50/20 rounded-2xl text-center text-xs text-rose-600 font-black flex flex-col items-center justify-center gap-2">
-                      <span>קטגוריית נשים נמחקה עבור עובד זה! לקוחות לא ייראו שירותי נשים עבורו ביומן.</span>
-                      <button
-                        onClick={() => handleRestoreCategory("female")}
-                        className="px-3 py-1 bg-white border border-rose-300 hover:bg-rose-50 text-rose-600 text-[10px] font-bold rounded-lg cursor-pointer transition-all"
-                      >
-                        שחזר קטגוריית נשים 🔄
-                      </button>
+                  {femaleServiceTypesList.length === 0 ? (
+                    <div className="p-6 border border-dashed border-gray-200 bg-gray-50/50 rounded-2xl text-center text-xs text-gray-500 font-bold">
+                      לא הוגדרו שירותי נשים לעובד זה.
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -2800,7 +2755,7 @@ export default function Dashboard({
                               </div>
                             </div>
                             <div className="flex items-center gap-2 justify-start shrink-0 border-t sm:border-t-0 pt-3 sm:pt-0 border-gray-100 w-full sm:w-auto">
-                              {(authorizedUser.role === "admin" || authorizedUser.role === "staff" || authorizedUser.role === "SUPER_ADMIN") && (
+                              {(authorizedUser.role === "admin" || authorizedUser.role === "SUPER_ADMIN") && (
                                 <div className="flex gap-2">
                                   <button
                                     onClick={() => handleOpenEditService(s, "female")}
@@ -3249,11 +3204,11 @@ export default function Dashboard({
                       staff[0]?.id ||
                       "";
                     const defaultHours = [
-                      { dayIndex: 0, dayName: "ראשון", enabled: true, startTime: "09:00", endTime: "18:00" },
-                      { dayIndex: 1, dayName: "שני", enabled: true, startTime: "09:00", endTime: "18:00" },
-                      { dayIndex: 2, dayName: "שלישי", enabled: true, startTime: "09:00", endTime: "18:00" },
-                      { dayIndex: 3, dayName: "רביעי", enabled: true, startTime: "09:00", endTime: "18:00" },
-                      { dayIndex: 4, dayName: "חמישי", enabled: true, startTime: "09:00", endTime: "18:00" },
+                      { dayIndex: 0, dayName: "ראשון", enabled: false, startTime: "09:00", endTime: "18:00" },
+                      { dayIndex: 1, dayName: "שני", enabled: false, startTime: "09:00", endTime: "18:00" },
+                      { dayIndex: 2, dayName: "שלישי", enabled: false, startTime: "09:00", endTime: "18:00" },
+                      { dayIndex: 3, dayName: "רביעי", enabled: false, startTime: "09:00", endTime: "18:00" },
+                      { dayIndex: 4, dayName: "חמישי", enabled: false, startTime: "09:00", endTime: "18:00" },
                       { dayIndex: 5, dayName: "שישי", enabled: false, startTime: "09:00", endTime: "13:00" },
                       { dayIndex: 6, dayName: "שבת", enabled: false, startTime: "09:00", endTime: "18:00" }
                     ];
@@ -3433,6 +3388,7 @@ export default function Dashboard({
                   placeholder="למשל: תספורת ודירוג פרימיום"
                   value={serviceForm.name}
                   onChange={(e) => setServiceForm({...serviceForm, name: e.target.value})}
+                  readOnly={Boolean(editingService)}
                   className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs text-left outline-none focus:border-brand-purple"
                 />
               </div>
@@ -3470,6 +3426,7 @@ export default function Dashboard({
                   value={serviceForm.desc}
                   rows={3}
                   onChange={(e) => setServiceForm({...serviceForm, desc: e.target.value})}
+                  readOnly={Boolean(editingService)}
                   className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs text-left outline-none focus:border-brand-purple resize-none"
                 />
               </div>
