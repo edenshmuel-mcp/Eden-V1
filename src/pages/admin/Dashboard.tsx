@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import BookingWizard from "../../features/booking/BookingWizard";
 import {
   TrendingUp, Users, Calendar as CalendarIcon, Scissors, 
@@ -146,6 +146,10 @@ export default function Dashboard({
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [staff, setStaff] = useState<Staff[]>([]);
+  const activeStaff = useMemo(
+    () => staff.filter((member) => member.isActive !== false),
+    [staff],
+  );
   const [staffHours, setStaffHours] = useState<Record<string, any>>({});
   
   // Local interaction states
@@ -440,8 +444,15 @@ export default function Dashboard({
       setCustomers(data.customers || []);
       setStaff(data.staff || []);
       setStaffHours(data.staffHours || {});
-      if (!selectedServicesStaffId && data.staff?.[0]?.id) {
-        setSelectedServicesStaffId(data.staff[0].id);
+      const firstActiveStaff = data.staff?.find((member) => member.isActive !== false);
+      if (
+        firstActiveStaff &&
+        (!selectedServicesStaffId ||
+          !data.staff?.some(
+            (member) => member.id === selectedServicesStaffId && member.isActive !== false,
+          ))
+      ) {
+        setSelectedServicesStaffId(firstActiveStaff.id);
       }
 
       if (data.services) {
@@ -556,20 +567,20 @@ export default function Dashboard({
   }, [authorizedUser, authenticatedStaffId]);
 
   useEffect(() => {
-    if (!authorizedUser || staff.length === 0) return;
+    if (!authorizedUser || activeStaff.length === 0) return;
     const targetStaffId =
       authorizedUser.role === "staff"
         ? authenticatedStaffId || authorizedUser.id
-        : staff.some((member) => member.id === newAppForm.staffId)
+        : activeStaff.some((member) => member.id === newAppForm.staffId)
           ? newAppForm.staffId
-          : staff[0].id;
+          : activeStaff[0].id;
     if (targetStaffId && targetStaffId !== newAppForm.staffId) {
       setNewAppForm((current) => ({ ...current, staffId: targetStaffId }));
     }
   }, [
     authorizedUser,
     authenticatedStaffId,
-    staff,
+    activeStaff,
     newAppForm.staffId,
   ]);
 
@@ -609,6 +620,15 @@ export default function Dashboard({
   useEffect(() => {
     fetchDashboardData();
   }, [selectedServicesStaffId]);
+
+  useEffect(() => {
+    if (selectedStaffFilter !== "all" && !activeStaff.some((member) => member.id === selectedStaffFilter)) {
+      setSelectedStaffFilter("all");
+    }
+    if (selectedHoursStaffId && !activeStaff.some((member) => member.id === selectedHoursStaffId)) {
+      setSelectedHoursStaffId(activeStaff[0]?.id || "");
+    }
+  }, [activeStaff, selectedHoursStaffId, selectedStaffFilter]);
 
   const handleOpenAddService = (category: "male" | "female") => {
     setEditingService(null);
@@ -797,7 +817,7 @@ export default function Dashboard({
         phone: "",
         staffId: authorizedUser?.role === "staff"
           ? authenticatedStaffId || ""
-          : staff[0]?.id || "",
+          : activeStaff[0]?.id || "",
         serviceId: maleServices[0]?.id || femaleServiceTypesList[0]?.id || "",
         optionIds: [],
         serviceName: "תספורת מבוגר",
@@ -1410,7 +1430,7 @@ export default function Dashboard({
               <BookingWizard
                 userEmail={userEmail}
                 bookingMode="guest"
-                key={`wizard-${liveClientPreview}-${maleServices.length}-${femaleServiceTypesList.length}-${staff.map((member) => `${member.id}:${member.name}:${member.bio || ""}:${member.avatarUrl || ""}`).join("|")}`}
+                key={`wizard-${liveClientPreview}-${maleServices.length}-${femaleServiceTypesList.length}-${activeStaff.map((member) => `${member.id}:${member.name}:${member.bio || ""}:${member.avatarUrl || ""}`).join("|")}`}
               />
             </div>
           </div>
@@ -1441,7 +1461,7 @@ export default function Dashboard({
               className="px-3.5 py-2 bg-[#FAF9F6] border border-gray-200 rounded-xl text-xs font-extrabold text-gray-700 outline-none cursor-pointer transition-colors focus:border-brand-purple"
             >
               <option value="all">👥 כל הצוות (הכל)</option>
-              {staff.map(member => (
+              {activeStaff.map(member => (
                 <option key={member.id} value={member.id}>💇‍♂️ {member.name}</option>
               ))}
             </select>
@@ -1782,7 +1802,7 @@ export default function Dashboard({
                             }}
                             className="w-full px-3 py-2 border rounded-xl text-xs bg-white focus:border-brand-purple outline-none"
                           >
-                            {staff.map(member => (
+                            {activeStaff.map(member => (
                               <option key={member.id} value={member.id}>{member.name}</option>
                             ))}
                           </select>
@@ -2668,7 +2688,7 @@ export default function Dashboard({
                     onChange={(e) => setSelectedServicesStaffId(e.target.value)}
                     className="px-3 py-2 border border-brand-purple/20 bg-white text-xs font-bold rounded-xl outline-none focus:border-brand-purple cursor-pointer text-right min-w-[200px]"
                   >
-                    {staff.map((s) => (
+                    {activeStaff.map((s) => (
                       <option key={s.id} value={s.id}>
                         💇‍♂️ {s.name} ({s.role === "admin" ? "מנהל ראשי" : "ספר"})
                       </option>
@@ -3021,7 +3041,7 @@ export default function Dashboard({
               )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {staff.map((member) => {
+                {activeStaff.map((member) => {
                   const isEditing = editingStaffId === member.id;
                   const canEditMember =
                     member.isActive !== false && (
@@ -3262,7 +3282,7 @@ export default function Dashboard({
                     const targetHoursStaffId =
                       selectedHoursStaffId ||
                       authenticatedStaffId ||
-                      staff[0]?.id ||
+                      activeStaff[0]?.id ||
                       "";
                     const defaultHours = [
                       { dayIndex: 0, dayName: "ראשון", enabled: false, startTime: "09:00", endTime: "18:00" },
@@ -3298,7 +3318,7 @@ export default function Dashboard({
                               onChange={(e) => setSelectedHoursStaffId(e.target.value)}
                               className="px-2.5 py-1 border border-gray-250 rounded-xl text-xs outline-none bg-white font-semibold text-gray-700 cursor-pointer"
                             >
-                              {staff.map(s => (
+                              {activeStaff.map(s => (
                                 <option key={s.id} value={s.id}>{s.name} ({s.role === "admin" ? "מנהל" : "צוות"})</option>
                               ))}
                             </select>
@@ -3386,7 +3406,7 @@ export default function Dashboard({
                     ההרשאות נאכפות ב־Supabase באמצעות Session ו־RLS. מנהל אינו יכול לצפות בסיסמאות או בקודי PIN של עובדים.
                   </p>
                   <div className="space-y-2 text-xs">
-                    {staff.map((member) => (
+                    {activeStaff.map((member) => (
                       <div key={member.id} className="p-3 bg-white border border-gray-100 rounded-xl flex justify-between items-center">
                         <div className="text-right">
                           <span className="font-bold">{member.name} ({member.role === "admin" ? "מנהל ראשי" : "ספר צוות"})</span>
