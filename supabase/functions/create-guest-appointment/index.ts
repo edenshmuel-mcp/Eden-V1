@@ -1,10 +1,21 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { createClient } from "npm:@supabase/supabase-js@2.110.9";
-
-const corsHeaders = {
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
-};
+import {
+  createClient,
+  type SupabaseClient,
+} from "npm:@supabase/supabase-js@2.110.9";
+import {
+  corsHeaders,
+  corsPreflightResponse,
+  resolveAllowedOrigin,
+} from "../_shared/cors.ts";
+import {
+  buildBookingWhatsAppMessage,
+  getBookingNotificationGate,
+  isProductionNotificationOrigin,
+  randomActionToken,
+  sendGreenApiMessage,
+  sha256Hex,
+} from "../_shared/green-api.ts";
 
 const jsonResponse = (
   body: Record<string, unknown>,
@@ -23,7 +34,8 @@ const jsonResponse = (
 
 const isUuid = (value: unknown): value is string =>
   typeof value === "string" &&
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+    .test(value);
 
 const sha256 = async (value: string) => {
   const digest = await crypto.subtle.digest(
@@ -35,57 +47,38 @@ const sha256 = async (value: string) => {
     .join("");
 };
 
-type NotificationStatus = "sent" | "not_configured" | "failed";
-
-const normalizeWhatsAppPhone = (value: string) => {
-  let digits = value.replace(/\D/g, "");
-  if (digits.startsWith("00")) digits = digits.slice(2);
-  if (digits.startsWith("0")) digits = `972${digits.slice(1)}`;
-  return /^\d{8,15}$/.test(digits) ? digits : null;
-};
+type NotificationStatus =
+  | "sent"
+  | "disabled"
+  | "not_configured"
+  | "non_production_origin"
+  | "before_activation"
+  | "demo_skipped"
+  | "duplicate"
+  | "failed";
 
 const sendBookingWhatsApp = async (
+  admin: SupabaseClient,
   supabaseUrl: string,
-  serviceRoleKey: string,
   appointment: Record<string, unknown>,
   customerPhone: string,
+  requestOrigin: string,
 ): Promise<NotificationStatus> => {
-  const instanceId = Deno.env.get("GREEN_API_ID_INSTANCE")?.trim();
-  const apiToken = Deno.env.get("GREEN_API_TOKEN_INSTANCE")?.trim();
-  if (!instanceId || !apiToken) return "not_configured";
-
-  const whatsappPhone = normalizeWhatsAppPhone(customerPhone);
-  if (!whatsappPhone) {
-    console.error("Green API notification skipped: invalid customer phone.");
-    return "failed";
-  }
-
-  const admin = createClient(supabaseUrl, serviceRoleKey, {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false,
-      detectSessionInUrl: false,
-    },
-  });
-  const businessId = String(appointment.businessId || "");
-  const branchId = String(appointment.branchId || "");
+  const appointmentId = String(appointment.id || "");
   const staffId = String(appointment.staffId || "");
   const serviceId = String(appointment.serviceId || "");
-  const [
-    businessResult,
-    branchResult,
-    staffResult,
-    serviceResult,
-  ] = await Promise.all([
-    admin.from("businesses").select("name, address").eq("id", businessId).maybeSingle(),
-    admin.from("branches").select("name, address").eq("id", branchId).maybeSingle(),
-    admin.from("staff_profiles").select("display_name").eq("id", staffId).maybeSingle(),
+  const [appointmentResult, staffResult, serviceResult] = await Promise.all([
+    admin
+      .from("appointments")
+      .select("created_at, starts_at, price_agorot, notes")
+      .eq("id", appointmentId)
+      .maybeSingle(),
+    admin.from("staff_profiles").select("display_name").eq("id", staffId)
+      .maybeSingle(),
     admin.from("services").select("name").eq("id", serviceId).maybeSingle(),
   ]);
 
-  const lookupError =
-    businessResult.error ||
-    branchResult.error ||
+  const lookupError = appointmentResult.error ||
     staffResult.error ||
     serviceResult.error;
   if (lookupError) {
@@ -93,93 +86,125 @@ const sendBookingWhatsApp = async (
     return "failed";
   }
 
-  const business = businessResult.data as {
-    name?: string;
-    address?: string | null;
+  const appointmentRow = appointmentResult.data as {
+    created_at?: string;
+    starts_at?: string;
+    price_agorot?: number;
+    notes?: string | null;
   } | null;
-  const branch = branchResult.data as { address?: string | null } | null;
   const staff = staffResult.data as { display_name?: string } | null;
   const service = serviceResult.data as { name?: string } | null;
-  const startsAt = new Date(String(appointment.startsAt || ""));
-  if (Number.isNaN(startsAt.getTime())) {
-    console.error("Green API notification skipped: invalid appointment timestamp.");
-    return "failed";
+  if (!appointmentRow?.created_at || !appointmentRow.starts_at) return "failed";
+
+  const gate = getBookingNotificationGate({
+    enabledValue: Deno.env.get("GREEN_API_ENABLED"),
+    activeFromValue: Deno.env.get("GREEN_API_NOTIFICATIONS_ACTIVE_FROM"),
+    appointmentCreatedAt: appointmentRow.created_at,
+    appointmentNotes: appointmentRow.notes,
+  });
+  if (gate !== "eligible") return gate;
+  if (!isProductionNotificationOrigin(requestOrigin, Deno.env.get("APP_URL"))) {
+    return "non_production_origin";
   }
 
-  const date = new Intl.DateTimeFormat("he-IL", {
-    timeZone: "Asia/Jerusalem",
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  }).format(startsAt);
-  const time = new Intl.DateTimeFormat("he-IL", {
-    timeZone: "Asia/Jerusalem",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(startsAt);
-  const businessName = business?.name || "מאסטר-תור";
-  const address = branch?.address || business?.address || "";
-  const message = [
-    `היי ${String(appointment.customerName || "")},`,
-    `התור שלך ב${businessName} נקבע בהצלחה ✅`,
-    `שירות: ${service?.name || "טיפול שיער"}`,
-    `ספר/ית: ${staff?.display_name || "צוות המספרה"}`,
-    `תאריך: ${date}`,
-    `שעה: ${time}`,
-    address ? `כתובת: ${address}` : "",
-    "מחכים לראותך!",
-  ].filter(Boolean).join("\n");
+  const instanceId = Deno.env.get("GREEN_API_ID_INSTANCE")?.trim();
+  const apiToken = Deno.env.get("GREEN_API_TOKEN_INSTANCE")?.trim();
+  if (!instanceId || !apiToken) return "not_configured";
 
-  const apiBaseUrl = (Deno.env.get("GREEN_API_BASE_URL") || "https://api.green-api.com")
-    .trim()
-    .replace(/\/$/, "");
-  const endpoint =
-    `${apiBaseUrl}/waInstance${encodeURIComponent(instanceId)}/sendMessage/${encodeURIComponent(apiToken)}`;
-
-  try {
-    const response = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        chatId: `${whatsappPhone}@c.us`,
-        message,
-      }),
-      signal: AbortSignal.timeout(8_000),
+  const { error: notificationError } = await admin
+    .from("appointment_notifications")
+    .insert({
+      appointment_id: appointmentId,
+      channel: "whatsapp",
+      kind: "booking_confirmation",
+      status: "pending",
     });
-    if (!response.ok) {
-      console.error("Green API notification failed with status:", response.status);
-      return "failed";
-    }
-    return "sent";
-  } catch (error) {
+  if (notificationError?.code === "23505") return "duplicate";
+  if (notificationError) {
     console.error(
-      "Green API notification request failed:",
-      error instanceof Error ? error.message : "unknown_error",
+      "WhatsApp notification claim failed:",
+      notificationError.code,
     );
     return "failed";
   }
+
+  const confirmationToken = randomActionToken();
+  const cancellationToken = randomActionToken();
+  const expiresAt = appointmentRow.starts_at;
+  const { error: tokenError } = await admin.from("appointment_action_tokens")
+    .insert([
+      {
+        appointment_id: appointmentId,
+        action: "confirm",
+        token_hash: await sha256Hex(confirmationToken),
+        expires_at: expiresAt,
+      },
+      {
+        appointment_id: appointmentId,
+        action: "cancel",
+        token_hash: await sha256Hex(cancellationToken),
+        expires_at: expiresAt,
+      },
+    ]);
+  if (tokenError) {
+    console.error("Appointment action token creation failed:", tokenError.code);
+    await admin.from("appointment_notifications").update({
+      status: "failed",
+      error_code: "token_creation_failed",
+    }).eq("appointment_id", appointmentId).eq("kind", "booking_confirmation");
+    return "failed";
+  }
+
+  const actionBaseUrl = `${
+    supabaseUrl.replace(/\/$/, "")
+  }/functions/v1/appointment-action`;
+  const message = buildBookingWhatsAppMessage({
+    customerName: String(appointment.customerName || ""),
+    staffName: staff?.display_name || "צוות המספרה",
+    serviceName: service?.name || "טיפול שיער",
+    startsAt: appointmentRow.starts_at,
+    priceAgorot: Number(appointmentRow.price_agorot || 0),
+    confirmationUrl: `${actionBaseUrl}?action=confirm&token=${
+      encodeURIComponent(confirmationToken)
+    }`,
+    cancellationUrl: `${actionBaseUrl}?action=cancel&token=${
+      encodeURIComponent(cancellationToken)
+    }`,
+  });
+  const sendResult = await sendGreenApiMessage({
+    apiBaseUrl: Deno.env.get("GREEN_API_BASE_URL") ||
+      "https://api.green-api.com",
+    instanceId,
+    apiToken,
+    phone: customerPhone,
+    message,
+  });
+
+  if (sendResult.status === "sent") {
+    await admin.from("appointment_notifications").update({
+      status: "sent",
+      provider_message_id: sendResult.providerMessageId,
+      sent_at: new Date().toISOString(),
+    }).eq("appointment_id", appointmentId).eq("kind", "booking_confirmation");
+    return "sent";
+  }
+
+  await admin.from("appointment_notifications").update({
+    status: "failed",
+    error_code: sendResult.status === "invalid_phone"
+      ? "invalid_phone"
+      : "provider_failed",
+  }).eq("appointment_id", appointmentId).eq("kind", "booking_confirmation");
+  return "failed";
 };
 
 Deno.serve(async (request) => {
   const requestOrigin = request.headers.get("origin");
-  const configuredOrigins = (Deno.env.get("APP_ALLOWED_ORIGINS") ??
-    "http://localhost:3000,http://127.0.0.1:3000")
-    .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-  const allowedOrigin = requestOrigin && configuredOrigins.includes(requestOrigin)
-    ? requestOrigin
-    : null;
+  const configuredOrigins = Deno.env.get("APP_ALLOWED_ORIGINS") ?? "";
+  const allowedOrigin = resolveAllowedOrigin(requestOrigin, configuredOrigins);
 
   if (request.method === "OPTIONS") {
-    return new Response(null, {
-      status: allowedOrigin ? 204 : 403,
-      headers: {
-        ...corsHeaders,
-        "Access-Control-Allow-Origin": allowedOrigin ?? "null",
-      },
-    });
+    return corsPreflightResponse(allowedOrigin);
   }
 
   if (request.method !== "POST" || !allowedOrigin) {
@@ -236,18 +261,25 @@ Deno.serve(async (request) => {
     (email !== undefined && email !== null && typeof email !== "string") ||
     (notes !== undefined && notes !== null && typeof notes !== "string")
   ) {
-    return jsonResponse({ error: "invalid_booking_payload" }, 400, allowedOrigin);
+    return jsonResponse(
+      { error: "invalid_booking_payload" },
+      400,
+      allowedOrigin,
+    );
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
   const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  const publishableKey =
-    Deno.env.get("SUPABASE_ANON_KEY") ||
+  const publishableKey = Deno.env.get("SUPABASE_ANON_KEY") ||
     Deno.env.get("SUPABASE_PUBLISHABLE_KEY");
 
   if (!supabaseUrl || !serviceRoleKey) {
     console.error("Missing Supabase Edge Function runtime secrets.");
-    return jsonResponse({ error: "server_configuration_error" }, 500, allowedOrigin);
+    return jsonResponse(
+      { error: "server_configuration_error" },
+      500,
+      allowedOrigin,
+    );
   }
 
   const admin = createClient(supabaseUrl, serviceRoleKey, {
@@ -269,7 +301,9 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: "session_expired" }, 401, allowedOrigin);
     }
 
-    const { data: userData, error: userError } = await admin.auth.getUser(accessToken);
+    const { data: userData, error: userError } = await admin.auth.getUser(
+      accessToken,
+    );
     if (userError || !userData.user) {
       return jsonResponse({ error: "session_expired" }, 401, allowedOrigin);
     }
@@ -304,8 +338,7 @@ Deno.serve(async (request) => {
     const forwardedFor = request.headers.get("x-forwarded-for")
       ?.split(",")[0]
       ?.trim();
-    const clientAddress =
-      request.headers.get("cf-connecting-ip") ||
+    const clientAddress = request.headers.get("cf-connecting-ip") ||
       forwardedFor ||
       "unknown";
     const phoneDigits = phone.replace(/[^0-9]/g, "");
@@ -319,7 +352,11 @@ Deno.serve(async (request) => {
       return jsonResponse({ error: "booking_failed" }, 500, allowedOrigin);
     }
     if (!rateLimitAllowed) {
-      return jsonResponse({ error: "too_many_booking_attempts" }, 429, allowedOrigin);
+      return jsonResponse(
+        { error: "too_many_booking_attempts" },
+        429,
+        allowedOrigin,
+      );
     }
 
     const guestResult = await admin.rpc("create_guest_appointment", {
@@ -357,7 +394,9 @@ Deno.serve(async (request) => {
       "permission_denied",
       "session_expired",
     ]);
-    const publicCode = knownErrors.has(error.message) ? error.message : "booking_failed";
+    const publicCode = knownErrors.has(error.message)
+      ? error.message
+      : "booking_failed";
     console.error("Booking RPC failed:", error.code, error.message);
     return jsonResponse(
       { error: publicCode },
@@ -374,10 +413,11 @@ Deno.serve(async (request) => {
 
   const appointment = data as Record<string, unknown>;
   const whatsAppStatus = await sendBookingWhatsApp(
+    admin,
     supabaseUrl,
-    serviceRoleKey,
     appointment,
     phone,
+    allowedOrigin,
   );
 
   return jsonResponse(

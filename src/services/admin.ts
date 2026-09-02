@@ -55,7 +55,7 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
       .select("id, full_name, phone, email, is_vip, created_at")
       .eq("business_id", MASTER_TOR_BUSINESS_ID)
       .order("created_at", { ascending: false }),
-    supabase.rpc("get_business_staff_roster", {
+    supabase.rpc("get_business_staff_management_roster", {
       p_business_id: MASTER_TOR_BUSINESS_ID,
     }),
     supabase
@@ -168,6 +168,15 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
     );
     const lastVisit = completed.at(-1);
     const latestAppointment = customerAppointments.at(-1);
+    const activeStaffIds = [
+      ...new Set(
+        customerAppointments
+          .filter((appointment) =>
+            ["pending", "confirmed", "in_progress"].includes(appointment.backendStatus),
+          )
+          .map((appointment) => appointment.staffId),
+      ),
+    ];
     return {
       id: row.id,
       fullName: row.full_name,
@@ -179,6 +188,7 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
       totalSpent: `₪${completed.reduce((sum, appointment) => sum + appointment.price, 0)}`,
       lastVisit: lastVisit ? formatJerusalemDate(`${lastVisit.date}T12:00:00Z`) : "—",
       gender: latestAppointment?.customerGender || "unknown",
+      activeStaffIds,
     };
   });
 
@@ -202,6 +212,8 @@ export async function getAdminDashboardData(selectedStaffId?: string) {
       avatarUrl: details?.avatar_url || undefined,
       gender: details?.gender || undefined,
       avatarSource: details?.avatar_source || undefined,
+      isActive: row.is_active,
+      isBookable: row.is_bookable,
     };
   });
 
@@ -460,13 +472,29 @@ export async function updateStaff(input: {
   };
 }
 
+export async function getStaffDeactivationPreview(staffId: string) {
+  const { data, error } = await supabase.rpc("get_staff_deactivation_preview", {
+    p_staff_id: staffId,
+  });
+  throwIfError(error);
+  return {
+    futureAppointments: Number(
+      (data as { futureAppointments?: number } | null)?.futureAppointments || 0,
+    ),
+  };
+}
+
 export async function deactivateStaff(staffId: string) {
-  const { error } = await supabase
-    .from("staff_profiles")
-    .update({ is_active: false, is_bookable: false })
-    .eq("id", staffId);
+  const { data, error } = await supabase.rpc("deactivate_staff_safely", {
+    p_staff_id: staffId,
+  });
   throwIfError(error);
   clearCatalogCache();
+  return {
+    futureAppointments: Number(
+      (data as { futureAppointments?: number } | null)?.futureAppointments || 0,
+    ),
+  };
 }
 
 export async function createStaffBlock(input: {

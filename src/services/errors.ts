@@ -36,6 +36,9 @@ const errorMessages: Record<string, string> = {
   invalid_working_hours_range: "שעת הסיום חייבת להיות מאוחרת משעת ההתחלה.",
   pin_not_unique: "קוד הכניסה כבר נמצא בשימוש בעסק. יש לבחור קוד אחר.",
   cannot_change_owner: "לא ניתן לשנות את תפקיד בעל העסק דרך הזמנת עובד.",
+  cannot_deactivate_self: "לא ניתן להשבית את המשתמש המחובר.",
+  cannot_deactivate_owner: "לא ניתן להשבית בעל עסק דרך פעולה זו.",
+  staff_already_inactive: "איש הצוות כבר אינו פעיל.",
   request_not_allowed: "הבקשה נחסמה מטעמי אבטחה.",
   invalid_pin: "קוד ה־PIN אינו נכון.",
   too_many_pin_attempts:

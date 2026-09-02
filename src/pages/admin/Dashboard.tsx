@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import {
   deactivateStaff,
+  getStaffDeactivationPreview,
   deleteStaffBlock,
   getAdminDashboardData,
   inviteStaff,
@@ -37,6 +38,7 @@ import {
   MASTER_TOR_BUSINESS_ID,
 } from "../../lib/constants";
 import { filterAppointmentsByStaff } from "../../lib/staff-schedule";
+import { filterCustomersByActiveStaff } from "../../lib/customer-staff-filter";
 import { getPublicErrorMessage } from "../../services/errors";
 import BrandDatePicker from "../../components/ui/BrandDatePicker";
 import BrandTimePicker from "../../components/ui/BrandTimePicker";
@@ -52,6 +54,7 @@ export interface Customer {
   totalSpent?: string;
   lastVisit?: string;
   gender?: "male" | "female" | "unknown";
+  activeStaffIds?: string[];
 }
 
 export interface Appointment {
@@ -84,6 +87,8 @@ export interface Staff {
   avatarUrl?: string;
   gender?: "male" | "female";
   avatarSource?: "automatic" | "manual";
+  isActive?: boolean;
+  isBookable?: boolean;
 }
 
 interface Kpis {
@@ -146,6 +151,7 @@ export default function Dashboard({
   // Local interaction states
   const [searchTerm, setSearchTerm] = useState("");
   const [customerFilter, setCustomerFilter] = useState<"all" | "new" | "vip" | "duplicate">("all");
+  const [customerStaffFilter, setCustomerStaffFilter] = useState<string>("all");
   const [showBroadcastComposer, setShowBroadcastComposer] = useState(false);
   const [broadcastAudience, setBroadcastAudience] = useState<"all" | "male" | "female">("all");
   const [broadcastMessage, setBroadcastMessage] = useState(
@@ -309,19 +315,27 @@ export default function Dashboard({
     isOpen: boolean;
     title: string;
     message: string;
+    confirmLabel: string;
     onConfirm: () => void | Promise<void>;
   }>({
     isOpen: false,
     title: "",
     message: "",
+    confirmLabel: "אישור ומחיקה",
     onConfirm: () => {}
   });
 
-  const requestConfirmation = (title: string, message: string, onConfirm: () => void | Promise<void>) => {
+  const requestConfirmation = (
+    title: string,
+    message: string,
+    onConfirm: () => void | Promise<void>,
+    confirmLabel = "אישור ומחיקה",
+  ) => {
     setConfirmModal({
       isOpen: true,
       title,
       message,
+      confirmLabel,
       onConfirm: async () => {
         setConfirmModal(prev => ({ ...prev, isOpen: false }));
         await onConfirm();
@@ -378,20 +392,30 @@ export default function Dashboard({
     }
   };
   const handleDeleteStaffMember = async (id: string, name: string) => {
-    requestConfirmation(
-      "מחיקת עובד",
-      `האם להשבית את העובד ${name}? תורים קיימים יישמרו, אך לא יהיה ניתן להזמין אליו תורים חדשים.`,
-      async () => {
-        try {
-          await deactivateStaff(id);
-          setStaffSuccess(`העובד ${name} הושבת בהצלחה.`);
-          await fetchDashboardData();
-          setTimeout(() => setStaffSuccess(""), 3000);
-        } catch (err) {
-          setStaffError(getPublicErrorMessage(err, "כשל בהשבתת העובד."));
-        }
-      }
-    );
+    setStaffError("");
+    try {
+      const preview = await getStaffDeactivationPreview(id);
+      const futureWarning = preview.futureAppointments > 0
+        ? ` לעובד קיימים ${preview.futureAppointments} תורים עתידיים. הם יישמרו ולא יועברו לעובד אחר.`
+        : " אין לעובד תורים עתידיים פעילים.";
+      requestConfirmation(
+        "הסרת איש צוות",
+        `האם להשבית את ${name}?${futureWarning} העובד לא יוצג ללקוחות ולא יהיה זמין להזמנות חדשות, אך החשבון, התורים, הלקוחות וההיסטוריה יישמרו.`,
+        async () => {
+          try {
+            await deactivateStaff(id);
+            setStaffSuccess(`איש הצוות ${name} הושבת בבטחה.`);
+            await fetchDashboardData();
+            setTimeout(() => setStaffSuccess(""), 3000);
+          } catch (err) {
+            setStaffError(getPublicErrorMessage(err, "כשל בהשבתת איש הצוות."));
+          }
+        },
+        "השבת איש צוות",
+      );
+    } catch (err) {
+      setStaffError(getPublicErrorMessage(err, "לא ניתן לבדוק אם אפשר להשבית את איש הצוות."));
+    }
   };
 
   // Column Visibility for Customers Tab
@@ -814,11 +838,15 @@ export default function Dashboard({
   const kpiFilteredAppointments = calendarAppointments;
 
   // Filter and Search clients
-  const filteredCustomers = customers.filter(c => {
+  const staffScopedCustomers = authorizedUser?.role === "staff"
+    ? customers
+    : filterCustomersByActiveStaff(customers, customerStaffFilter);
+
+  const filteredCustomers = staffScopedCustomers.filter(c => {
     const matchesSearch = c.fullName.includes(searchTerm) || c.phone.includes(searchTerm) || (c.email && c.email.includes(searchTerm));
     
     // Check if customer has any double-booking flag across any appointment
-    const clientAppointments = filteredAppointments.filter(a => a.customerPhone === c.phone);
+    const clientAppointments = filteredAppointments.filter(a => a.customerId === c.id);
     const hasDuplicate = clientAppointments.some(a => a.warnDuplicity);
 
     if (customerFilter === "vip") return matchesSearch && c.isVip;
@@ -2380,6 +2408,26 @@ export default function Dashboard({
                     <span>כפל תורים ⚠️</span>
                   </button>
 
+                  {authorizedUser?.role !== "staff" && (
+                    <label className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3.5 py-1.5 text-xs font-bold text-gray-750">
+                      <span>איש צוות:</span>
+                      <select
+                        aria-label="סינון לקוחות לפי איש צוות"
+                        value={customerStaffFilter}
+                        onChange={(event) => setCustomerStaffFilter(event.target.value)}
+                        className="bg-transparent font-bold outline-none"
+                      >
+                        <option value="all">כל אנשי הצוות</option>
+                        <option value="unassigned">ללא שיוך</option>
+                        {staff
+                          .filter((member) => member.isActive !== false)
+                          .map((member) => (
+                            <option key={member.id} value={member.id}>{member.name}</option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
+
                   {/* Column Visibility Selector Dropdown */}
                   <div className="relative inline-block text-left">
                     <button
@@ -2976,8 +3024,16 @@ export default function Dashboard({
                 {staff.map((member) => {
                   const isEditing = editingStaffId === member.id;
                   const canEditMember =
-                    authorizedUser?.role === "SUPER_ADMIN" ||
-                    (authorizedUser?.role === "admin" && member.role !== "SUPER_ADMIN");
+                    member.isActive !== false && (
+                      authorizedUser?.role === "SUPER_ADMIN" ||
+                      (authorizedUser?.role === "admin" && member.role !== "SUPER_ADMIN")
+                    );
+                  const canDeactivateMember =
+                    member.isActive !== false &&
+                    member.id !== authenticatedStaffId &&
+                    member.role !== "SUPER_ADMIN" &&
+                    (authorizedUser?.role === "SUPER_ADMIN" ||
+                      (authorizedUser?.role === "admin" && member.role === "staff"));
                   return (
                     <div key={member.id} className="p-5 border rounded-2xl flex flex-col justify-between hover:border-brand-purple transition-all duration-300 bg-white shadow-2xs space-y-4">
                       {isEditing ? (
@@ -3075,6 +3131,11 @@ export default function Dashboard({
                                     בעל העסק
                                   </span>
                                 )}
+                                {member.isActive === false && (
+                                  <span className="px-1.5 py-0.5 bg-gray-200 text-gray-600 text-[8px] font-bold rounded">
+                                    לא פעיל
+                                  </span>
+                                )}
                               </h4>
                             </div>
                             <Shield className="w-8 h-8 text-brand-purple/20" />
@@ -3088,12 +3149,12 @@ export default function Dashboard({
                               >
                                 ערוך פרטים 📝
                               </button>
-                              {authorizedUser?.role === "SUPER_ADMIN" && member.id !== authenticatedStaffId && (
+                              {canDeactivateMember && (
                                 <button
                                   onClick={() => handleDeleteStaffMember(member.id, member.name)}
                                   className="px-3 py-1.5 border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold rounded-xl cursor-pointer transition-colors"
                                 >
-                                  מחק עובד 🗑️
+                                  הסרת איש צוות
                                 </button>
                               )}
                             </div>
@@ -3481,7 +3542,7 @@ export default function Dashboard({
                 onClick={confirmModal.onConfirm}
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-sm"
               >
-                אישור ומחיקה
+                {confirmModal.confirmLabel}
               </button>
             </div>
           </div>
