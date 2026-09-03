@@ -69,6 +69,7 @@ export default function BookingWizard({
             name: staff.name,
             bio: staff.bio,
             avatarUrl: staff.avatarUrl,
+            workingWeekdays: staff.workingWeekdays,
             serviceIds: catalog.staffServiceIds[staff.id] || [],
           })),
         );

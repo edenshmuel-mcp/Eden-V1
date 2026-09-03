@@ -7,6 +7,9 @@ project_id = "mastertor-prod"
 [functions.create-guest-appointment]
 verify_jwt = false
 
+[functions.appointment-action]
+verify_jwt = false
+
 [functions.invite-staff]
 verify_jwt = false
 

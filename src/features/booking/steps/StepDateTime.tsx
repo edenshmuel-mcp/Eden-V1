@@ -3,6 +3,10 @@ import { Calendar as CalendarIcon, Clock, ChevronRight, ChevronLeft, UserRound }
 import { getAvailableSlots } from "../../../services/appointments";
 import { MASTER_TOR_BRANCH_ID } from "../../../lib/constants";
 import { getJerusalemDateInputValue } from "../../../lib/datetime";
+import {
+  getUpcomingWorkingDates,
+  getWeekdayForLocalDate,
+} from "../../../lib/staff-schedule";
 
 export interface TimeSlot {
   time: string;
@@ -51,6 +55,8 @@ export default function StepDateTime({
   const [slotsError, setSlotsError] = useState("");
   const checkIfStylistSupportsService = (stylist: any) =>
     Array.isArray(stylist.serviceIds) && stylist.serviceIds.includes(selectedServiceId);
+  const selectedStylist = stylistsList?.find((stylist) => stylist.id === selectedStylistId);
+  const workingWeekdays: number[] = selectedStylist?.workingWeekdays || [];
 
   useEffect(() => {
     if (!date || !selectedStylistId || !selectedServiceId) {
@@ -93,18 +99,21 @@ export default function StepDateTime({
     return includeYear ? `${day}/${month}/${year}` : `${day}/${month}`;
   };
 
-  const dateOptions = Array.from({ length: 7 }, (_, index) => {
-    const optionDate = new Date();
-    optionDate.setHours(12, 0, 0, 0);
-    optionDate.setDate(optionDate.getDate() + index);
-    const value = getJerusalemDateInputValue(optionDate.toISOString());
-
+  const today = getJerusalemDateInputValue(new Date().toISOString());
+  const dateOptions = getUpcomingWorkingDates(today, workingWeekdays).map((value) => {
+    const optionDate = new Date(`${value}T12:00:00.000Z`);
     return {
       value,
-      day: optionDate.toLocaleDateString("he-IL", { weekday: "short" }),
+      day: optionDate.toLocaleDateString("he-IL", { weekday: "short", timeZone: "UTC" }),
       date: formatIsraeliDate(value, false),
     };
   });
+
+  useEffect(() => {
+    if (date && !workingWeekdays.includes(getWeekdayForLocalDate(date))) {
+      onChangeDate("");
+    }
+  }, [date, workingWeekdays.join(","), onChangeDate]);
 
   return (
     <div className="booking-step datetime-step" dir="rtl">
@@ -176,6 +185,11 @@ export default function StepDateTime({
             </button>
           ))}
         </div>
+        {dateOptions.length === 0 && (
+          <div className="p-4 bg-amber-50 rounded-xl text-amber-800 text-xs text-right">
+            לא הוגדרו ימי עבודה זמינים לאיש הצוות שנבחר.
+          </div>
+        )}
         <div className="date-input-shell">
           <span aria-hidden="true">
             {date ? formatIsraeliDate(date) : "DD/MM/YYYY"}
@@ -187,7 +201,13 @@ export default function StepDateTime({
             required
             min={getJerusalemDateInputValue(new Date().toISOString())}
             value={date}
-            onChange={(e) => onChangeDate(e.target.value)}
+            disabled={workingWeekdays.length === 0}
+            onChange={(e) => {
+              const nextDate = e.target.value;
+              if (!nextDate || workingWeekdays.includes(getWeekdayForLocalDate(nextDate))) {
+                onChangeDate(nextDate);
+              }
+            }}
             className="date-input date-input--native-overlay"
           />
         </div>

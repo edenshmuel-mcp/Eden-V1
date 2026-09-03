@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import BookingWizard from "../../features/booking/BookingWizard";
 import {
   TrendingUp, Users, Calendar as CalendarIcon, Scissors, 
@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import {
   deactivateStaff,
+  getStaffDeactivationPreview,
   deleteStaffBlock,
   getAdminDashboardData,
   inviteStaff,
@@ -30,11 +31,14 @@ import {
 import {
   getBookingCatalog,
   getLegacyServicesForStaff,
+  getServicesForStaff,
 } from "../../services/catalog";
 import {
   MASTER_TOR_BRANCH_ID,
   MASTER_TOR_BUSINESS_ID,
 } from "../../lib/constants";
+import { filterAppointmentsByStaff } from "../../lib/staff-schedule";
+import { filterCustomersByActiveStaff } from "../../lib/customer-staff-filter";
 import { getPublicErrorMessage } from "../../services/errors";
 import BrandDatePicker from "../../components/ui/BrandDatePicker";
 import BrandTimePicker from "../../components/ui/BrandTimePicker";
@@ -50,6 +54,7 @@ export interface Customer {
   totalSpent?: string;
   lastVisit?: string;
   gender?: "male" | "female" | "unknown";
+  activeStaffIds?: string[];
 }
 
 export interface Appointment {
@@ -67,6 +72,7 @@ export interface Appointment {
   time: string;
   status: "pending" | "approved" | "completed";
   isWaitlist: boolean;
+  isDummy?: boolean;
   warnDuplicity: boolean;
   createdAt: string;
   customerGender?: "male" | "female" | "unknown";
@@ -81,6 +87,8 @@ export interface Staff {
   avatarUrl?: string;
   gender?: "male" | "female";
   avatarSource?: "automatic" | "manual";
+  isActive?: boolean;
+  isBookable?: boolean;
 }
 
 interface Kpis {
@@ -138,11 +146,16 @@ export default function Dashboard({
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [staff, setStaff] = useState<Staff[]>([]);
+  const activeStaff = useMemo(
+    () => staff.filter((member) => member.isActive !== false),
+    [staff],
+  );
   const [staffHours, setStaffHours] = useState<Record<string, any>>({});
   
   // Local interaction states
   const [searchTerm, setSearchTerm] = useState("");
   const [customerFilter, setCustomerFilter] = useState<"all" | "new" | "vip" | "duplicate">("all");
+  const [customerStaffFilter, setCustomerStaffFilter] = useState<string>("all");
   const [showBroadcastComposer, setShowBroadcastComposer] = useState(false);
   const [broadcastAudience, setBroadcastAudience] = useState<"all" | "male" | "female">("all");
   const [broadcastMessage, setBroadcastMessage] = useState(
@@ -250,7 +263,6 @@ export default function Dashboard({
 
   // Stylist service catalog view scoping states
   const [selectedServicesStaffId, setSelectedServicesStaffId] = useState<string>("");
-  const [serviceCategories, setServiceCategories] = useState({ male: true, female: true, combined: true });
 
   // Staff editing states (for SUPER_ADMIN)
   const [editingStaffId, setEditingStaffId] = useState<string | null>(null);
@@ -271,8 +283,7 @@ export default function Dashboard({
 
     getBookingCatalog()
       .then((catalog) => {
-        const allowedIds = new Set(catalog.staffServiceIds[newAppForm.staffId] || []);
-        const available = catalog.services.filter((service) => allowedIds.has(service.id));
+        const available = getServicesForStaff(catalog, newAppForm.staffId);
         setManualServices(available);
         setNewAppForm((current) => {
           const selected =
@@ -308,19 +319,27 @@ export default function Dashboard({
     isOpen: boolean;
     title: string;
     message: string;
+    confirmLabel: string;
     onConfirm: () => void | Promise<void>;
   }>({
     isOpen: false,
     title: "",
     message: "",
+    confirmLabel: "אישור ומחיקה",
     onConfirm: () => {}
   });
 
-  const requestConfirmation = (title: string, message: string, onConfirm: () => void | Promise<void>) => {
+  const requestConfirmation = (
+    title: string,
+    message: string,
+    onConfirm: () => void | Promise<void>,
+    confirmLabel = "אישור ומחיקה",
+  ) => {
     setConfirmModal({
       isOpen: true,
       title,
       message,
+      confirmLabel,
       onConfirm: async () => {
         setConfirmModal(prev => ({ ...prev, isOpen: false }));
         await onConfirm();
@@ -377,20 +396,30 @@ export default function Dashboard({
     }
   };
   const handleDeleteStaffMember = async (id: string, name: string) => {
-    requestConfirmation(
-      "מחיקת עובד",
-      `האם להשבית את העובד ${name}? תורים קיימים יישמרו, אך לא יהיה ניתן להזמין אליו תורים חדשים.`,
-      async () => {
-        try {
-          await deactivateStaff(id);
-          setStaffSuccess(`העובד ${name} הושבת בהצלחה.`);
-          await fetchDashboardData();
-          setTimeout(() => setStaffSuccess(""), 3000);
-        } catch (err) {
-          setStaffError(getPublicErrorMessage(err, "כשל בהשבתת העובד."));
-        }
-      }
-    );
+    setStaffError("");
+    try {
+      const preview = await getStaffDeactivationPreview(id);
+      const futureWarning = preview.futureAppointments > 0
+        ? ` לעובד קיימים ${preview.futureAppointments} תורים עתידיים. הם יישמרו ולא יועברו לעובד אחר.`
+        : " אין לעובד תורים עתידיים פעילים.";
+      requestConfirmation(
+        "הסרת איש צוות",
+        `האם להשבית את ${name}?${futureWarning} העובד לא יוצג ללקוחות ולא יהיה זמין להזמנות חדשות, אך החשבון, התורים, הלקוחות וההיסטוריה יישמרו.`,
+        async () => {
+          try {
+            await deactivateStaff(id);
+            setStaffSuccess(`איש הצוות ${name} הושבת בבטחה.`);
+            await fetchDashboardData();
+            setTimeout(() => setStaffSuccess(""), 3000);
+          } catch (err) {
+            setStaffError(getPublicErrorMessage(err, "כשל בהשבתת איש הצוות."));
+          }
+        },
+        "השבת איש צוות",
+      );
+    } catch (err) {
+      setStaffError(getPublicErrorMessage(err, "לא ניתן לבדוק אם אפשר להשבית את איש הצוות."));
+    }
   };
 
   // Column Visibility for Customers Tab
@@ -415,16 +444,20 @@ export default function Dashboard({
       setCustomers(data.customers || []);
       setStaff(data.staff || []);
       setStaffHours(data.staffHours || {});
-      if (!selectedServicesStaffId && data.staff?.[0]?.id) {
-        setSelectedServicesStaffId(data.staff[0].id);
+      const firstActiveStaff = data.staff?.find((member) => member.isActive !== false);
+      if (
+        firstActiveStaff &&
+        (!selectedServicesStaffId ||
+          !data.staff?.some(
+            (member) => member.id === selectedServicesStaffId && member.isActive !== false,
+          ))
+      ) {
+        setSelectedServicesStaffId(firstActiveStaff.id);
       }
 
       if (data.services) {
         setMaleServices(data.services.maleServices || []);
         setFemaleServiceTypesList(data.services.femaleServiceTypesList || []);
-        setServiceCategories(
-          data.services.categories || { male: true, female: true, combined: false },
-        );
       }
     } catch (err: any) {
       setError(getPublicErrorMessage(err, "כשל באחזור הנתונים מ-Supabase."));
@@ -505,31 +538,6 @@ export default function Dashboard({
     }
   };
 
-  const handleRestoreCategory = async (category: "male" | "female") => {
-    if (!selectedServicesStaffId) {
-      setServiceError("יש לבחור עובד לפני שחזור הקטגוריה.");
-      return;
-    }
-
-    try {
-      await saveService({
-        staffId: selectedServicesStaffId,
-        category,
-        name: category === "male" ? "תספורת מבוגר" : "תספורת ועיצוב קצוות",
-        price: category === "male" ? 100 : 180,
-        duration: category === "male" ? 30 : 50,
-      });
-      setServiceSuccess(
-        category === "male"
-          ? "קטגוריית גברים שוחזרה בהצלחה!"
-          : "קטגוריית נשים שוחזרה בהצלחה!",
-      );
-      setTimeout(() => setServiceSuccess(""), 3000);
-      await fetchDashboardData();
-    } catch (err) {
-      setServiceError(getPublicErrorMessage(err, "לא הצלחנו לשחזר את הקטגוריה."));
-    }
-  };
   useEffect(() => {
     if (!userEmail || !["owner", "manager", "staff"].includes(userRole || "")) {
       setAuthorizedUser(null);
@@ -559,20 +567,20 @@ export default function Dashboard({
   }, [authorizedUser, authenticatedStaffId]);
 
   useEffect(() => {
-    if (!authorizedUser || staff.length === 0) return;
+    if (!authorizedUser || activeStaff.length === 0) return;
     const targetStaffId =
       authorizedUser.role === "staff"
         ? authenticatedStaffId || authorizedUser.id
-        : staff.some((member) => member.id === newAppForm.staffId)
+        : activeStaff.some((member) => member.id === newAppForm.staffId)
           ? newAppForm.staffId
-          : staff[0].id;
+          : activeStaff[0].id;
     if (targetStaffId && targetStaffId !== newAppForm.staffId) {
       setNewAppForm((current) => ({ ...current, staffId: targetStaffId }));
     }
   }, [
     authorizedUser,
     authenticatedStaffId,
-    staff,
+    activeStaff,
     newAppForm.staffId,
   ]);
 
@@ -612,6 +620,15 @@ export default function Dashboard({
   useEffect(() => {
     fetchDashboardData();
   }, [selectedServicesStaffId]);
+
+  useEffect(() => {
+    if (selectedStaffFilter !== "all" && !activeStaff.some((member) => member.id === selectedStaffFilter)) {
+      setSelectedStaffFilter("all");
+    }
+    if (selectedHoursStaffId && !activeStaff.some((member) => member.id === selectedHoursStaffId)) {
+      setSelectedHoursStaffId(activeStaff[0]?.id || "");
+    }
+  }, [activeStaff, selectedHoursStaffId, selectedStaffFilter]);
 
   const handleOpenAddService = (category: "male" | "female") => {
     setEditingService(null);
@@ -800,7 +817,7 @@ export default function Dashboard({
         phone: "",
         staffId: authorizedUser?.role === "staff"
           ? authenticatedStaffId || ""
-          : staff[0]?.id || "",
+          : activeStaff[0]?.id || "",
         serviceId: maleServices[0]?.id || femaleServiceTypesList[0]?.id || "",
         optionIds: [],
         serviceName: "תספורת מבוגר",
@@ -827,19 +844,29 @@ export default function Dashboard({
     ? appointments.filter(a => a.staffId === authorizedUser.id)
     : appointments;
 
-  // Filter appointments for KPI calculations based on selected staff member
-  const kpiFilteredAppointments = authorizedUser?.role === "staff"
-    ? appointments.filter(a => a.staffId === authorizedUser.id)
+  const calendarStaffId = authorizedUser?.role === "staff"
+    ? authorizedUser.id
     : selectedStaffFilter === "all"
-      ? appointments
-      : appointments.filter(a => a.staffId === selectedStaffFilter);
+      ? null
+      : selectedStaffFilter;
+  const calendarAppointments = filterAppointmentsByStaff<Appointment>(
+    appointments,
+    calendarStaffId,
+  );
+
+  // Filter appointments for KPI calculations based on selected staff member
+  const kpiFilteredAppointments = calendarAppointments;
 
   // Filter and Search clients
-  const filteredCustomers = customers.filter(c => {
+  const staffScopedCustomers = authorizedUser?.role === "staff"
+    ? customers
+    : filterCustomersByActiveStaff(customers, customerStaffFilter);
+
+  const filteredCustomers = staffScopedCustomers.filter(c => {
     const matchesSearch = c.fullName.includes(searchTerm) || c.phone.includes(searchTerm) || (c.email && c.email.includes(searchTerm));
     
     // Check if customer has any double-booking flag across any appointment
-    const clientAppointments = filteredAppointments.filter(a => a.customerPhone === c.phone);
+    const clientAppointments = filteredAppointments.filter(a => a.customerId === c.id);
     const hasDuplicate = clientAppointments.some(a => a.warnDuplicity);
 
     if (customerFilter === "vip") return matchesSearch && c.isVip;
@@ -885,7 +912,7 @@ export default function Dashboard({
 
   // Calculate day performance for Calendar view
   const todayStr = new Date().toISOString().split("T")[0];
-  const todayAppointments = filteredAppointments.filter(a => a.date === todayStr);
+  const todayAppointments = calendarAppointments.filter(a => a.date === todayStr);
 
   // Dynamic KPI Overrides - computes and re-filters the Monthly Revenue, Approval Rate, and Appointment Counts cards instantly
   const currentMonth = new Date().getMonth();
@@ -1006,7 +1033,7 @@ export default function Dashboard({
 
   const getSlotStatus = (dayStr: string, timeSlot: string) => {
     const slotMinutes = parseTimeToMinutes(timeSlot);
-    const dayApps = [...filteredAppointments].filter(app => app.date === dayStr && !app.isWaitlist);
+    const dayApps = [...calendarAppointments].filter(app => app.date === dayStr && !app.isWaitlist);
 
     // Starting exactly in this slot window [slotMinutes, slotMinutes + 30)
     const startingApp = dayApps.find(app => {
@@ -1403,7 +1430,7 @@ export default function Dashboard({
               <BookingWizard
                 userEmail={userEmail}
                 bookingMode="guest"
-                key={`wizard-${liveClientPreview}-${maleServices.length}-${femaleServiceTypesList.length}-${staff.map((member) => `${member.id}:${member.name}:${member.bio || ""}:${member.avatarUrl || ""}`).join("|")}`}
+                key={`wizard-${liveClientPreview}-${maleServices.length}-${femaleServiceTypesList.length}-${activeStaff.map((member) => `${member.id}:${member.name}:${member.bio || ""}:${member.avatarUrl || ""}`).join("|")}`}
               />
             </div>
           </div>
@@ -1434,7 +1461,7 @@ export default function Dashboard({
               className="px-3.5 py-2 bg-[#FAF9F6] border border-gray-200 rounded-xl text-xs font-extrabold text-gray-700 outline-none cursor-pointer transition-colors focus:border-brand-purple"
             >
               <option value="all">👥 כל הצוות (הכל)</option>
-              {staff.map(member => (
+              {activeStaff.map(member => (
                 <option key={member.id} value={member.id}>💇‍♂️ {member.name}</option>
               ))}
             </select>
@@ -1775,7 +1802,7 @@ export default function Dashboard({
                             }}
                             className="w-full px-3 py-2 border rounded-xl text-xs bg-white focus:border-brand-purple outline-none"
                           >
-                            {staff.map(member => (
+                            {activeStaff.map(member => (
                               <option key={member.id} value={member.id}>{member.name}</option>
                             ))}
                           </select>
@@ -2401,6 +2428,26 @@ export default function Dashboard({
                     <span>כפל תורים ⚠️</span>
                   </button>
 
+                  {authorizedUser?.role !== "staff" && (
+                    <label className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-3.5 py-1.5 text-xs font-bold text-gray-750">
+                      <span>איש צוות:</span>
+                      <select
+                        aria-label="סינון לקוחות לפי איש צוות"
+                        value={customerStaffFilter}
+                        onChange={(event) => setCustomerStaffFilter(event.target.value)}
+                        className="bg-transparent font-bold outline-none"
+                      >
+                        <option value="all">כל אנשי הצוות</option>
+                        <option value="unassigned">ללא שיוך</option>
+                        {staff
+                          .filter((member) => member.isActive !== false)
+                          .map((member) => (
+                            <option key={member.id} value={member.id}>{member.name}</option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
+
                   {/* Column Visibility Selector Dropdown */}
                   <div className="relative inline-block text-left">
                     <button
@@ -2609,7 +2656,7 @@ export default function Dashboard({
                   <h3 className="font-extrabold text-[#111827] text-base">ניהול קטלוג / תפריט שירותי יופי</h3>
                   <p className="text-xs text-gray-400">הפעלה, עריכה, הוספה ומחיקת שירותים בזמן אמת</p>
                 </div>
-                {(authorizedUser.role === "admin" || authorizedUser.role === "staff" || authorizedUser.role === "SUPER_ADMIN") && (
+                {(authorizedUser.role === "admin" || authorizedUser.role === "SUPER_ADMIN") && (
                   <div className="flex gap-2">
                     <button
                       onClick={() => handleOpenAddService("male")}
@@ -2641,7 +2688,7 @@ export default function Dashboard({
                     onChange={(e) => setSelectedServicesStaffId(e.target.value)}
                     className="px-3 py-2 border border-brand-purple/20 bg-white text-xs font-bold rounded-xl outline-none focus:border-brand-purple cursor-pointer text-right min-w-[200px]"
                   >
-                    {staff.map((s) => (
+                    {activeStaff.map((s) => (
                       <option key={s.id} value={s.id}>
                         💇‍♂️ {s.name} ({s.role === "admin" ? "מנהל ראשי" : "ספר"})
                       </option>
@@ -2679,27 +2726,19 @@ export default function Dashboard({
                       <Scissors className="w-4 h-4" />
                       <span>שירותי גברים ({maleServices.length})</span>
                     </div>
-                    {serviceCategories.male !== false ? (
+                    {maleServices.length > 0 && authorizedUser.role !== "staff" && (
                       <button
                         onClick={() => handleDeleteCategory("male")}
                         className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[10px] font-bold rounded-lg cursor-pointer transition-all"
                       >
                         מחק קטגוריית גברים 🗑️
                       </button>
-                    ) : (
-                      <span className="text-[10px] text-rose-500 font-extrabold">(הקטגוריה נמחקה עבור עובד זה)</span>
                     )}
                   </h4>
 
-                  {serviceCategories.male === false ? (
-                    <div className="p-6 border border-dashed border-rose-200 bg-rose-50/20 rounded-2xl text-center text-xs text-rose-600 font-black flex flex-col items-center justify-center gap-2">
-                      <span>קטגוריית גברים נמחקה עבור עובד זה! לקוחות לא ייראו שירותי גברים עבורו ביומן.</span>
-                      <button
-                        onClick={() => handleRestoreCategory("male")}
-                        className="px-3 py-1 bg-white border border-rose-300 hover:bg-rose-50 text-rose-600 text-[10px] font-bold rounded-lg cursor-pointer transition-all"
-                      >
-                        שחזר קטגוריית גברים 🔄
-                      </button>
+                  {maleServices.length === 0 ? (
+                    <div className="p-6 border border-dashed border-gray-200 bg-gray-50/50 rounded-2xl text-center text-xs text-gray-500 font-bold">
+                      לא הוגדרו שירותי גברים לעובד זה.
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -2712,15 +2751,15 @@ export default function Dashboard({
                               <p className="text-xs text-gray-400 block leading-relaxed break-words">{descVal}</p>
                               <div className="flex flex-wrap items-center gap-2.5 pt-1 justify-start">
                                 <span className="bg-brand-purple/5 text-brand-purple text-[11px] font-extrabold px-2 py-0.5 rounded-lg font-mono">
-                                  ₪{s.price}
+                                  {s.price}
                                 </span>
                                 <span className="bg-gray-100 text-gray-600 text-[11px] font-extrabold px-2 py-0.5 rounded-lg font-mono">
-                                  {s.duration} דק׳
+                                  {s.duration}
                                 </span>
                               </div>
                             </div>
                             <div className="flex items-center gap-2 justify-start shrink-0 border-t sm:border-t-0 pt-3 sm:pt-0 border-gray-100 w-full sm:w-auto">
-                              {(authorizedUser.role === "admin" || authorizedUser.role === "staff" || authorizedUser.role === "SUPER_ADMIN") && (
+                              {(authorizedUser.role === "admin" || authorizedUser.role === "SUPER_ADMIN") && (
                                 <div className="flex gap-2">
                                   <button
                                     onClick={() => handleOpenEditService(s, "male")}
@@ -2751,27 +2790,19 @@ export default function Dashboard({
                       <Sparkles className="w-4 h-4" />
                       <span>שירותי נשים ({femaleServiceTypesList.length})</span>
                     </div>
-                    {serviceCategories.female !== false ? (
+                    {femaleServiceTypesList.length > 0 && authorizedUser.role !== "staff" && (
                       <button
                         onClick={() => handleDeleteCategory("female")}
                         className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-[10px] font-bold rounded-lg cursor-pointer transition-all"
                       >
                         מחק קטגוריית נשים 🗑️
                       </button>
-                    ) : (
-                      <span className="text-[10px] text-rose-500 font-extrabold">(הקטגוריה נמחקה עבור עובד זה)</span>
                     )}
                   </h4>
 
-                  {serviceCategories.female === false ? (
-                    <div className="p-6 border border-dashed border-rose-200 bg-rose-50/20 rounded-2xl text-center text-xs text-rose-600 font-black flex flex-col items-center justify-center gap-2">
-                      <span>קטגוריית נשים נמחקה עבור עובד זה! לקוחות לא ייראו שירותי נשים עבורו ביומן.</span>
-                      <button
-                        onClick={() => handleRestoreCategory("female")}
-                        className="px-3 py-1 bg-white border border-rose-300 hover:bg-rose-50 text-rose-600 text-[10px] font-bold rounded-lg cursor-pointer transition-all"
-                      >
-                        שחזר קטגוריית נשים 🔄
-                      </button>
+                  {femaleServiceTypesList.length === 0 ? (
+                    <div className="p-6 border border-dashed border-gray-200 bg-gray-50/50 rounded-2xl text-center text-xs text-gray-500 font-bold">
+                      לא הוגדרו שירותי נשים לעובד זה.
                     </div>
                   ) : (
                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -2792,7 +2823,7 @@ export default function Dashboard({
                               </div>
                             </div>
                             <div className="flex items-center gap-2 justify-start shrink-0 border-t sm:border-t-0 pt-3 sm:pt-0 border-gray-100 w-full sm:w-auto">
-                              {(authorizedUser.role === "admin" || authorizedUser.role === "staff" || authorizedUser.role === "SUPER_ADMIN") && (
+                              {(authorizedUser.role === "admin" || authorizedUser.role === "SUPER_ADMIN") && (
                                 <div className="flex gap-2">
                                   <button
                                     onClick={() => handleOpenEditService(s, "female")}
@@ -3010,11 +3041,19 @@ export default function Dashboard({
               )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                {staff.map((member) => {
+                {activeStaff.map((member) => {
                   const isEditing = editingStaffId === member.id;
                   const canEditMember =
-                    authorizedUser?.role === "SUPER_ADMIN" ||
-                    (authorizedUser?.role === "admin" && member.role !== "SUPER_ADMIN");
+                    member.isActive !== false && (
+                      authorizedUser?.role === "SUPER_ADMIN" ||
+                      (authorizedUser?.role === "admin" && member.role !== "SUPER_ADMIN")
+                    );
+                  const canDeactivateMember =
+                    member.isActive !== false &&
+                    member.id !== authenticatedStaffId &&
+                    member.role !== "SUPER_ADMIN" &&
+                    (authorizedUser?.role === "SUPER_ADMIN" ||
+                      (authorizedUser?.role === "admin" && member.role === "staff"));
                   return (
                     <div key={member.id} className="p-5 border rounded-2xl flex flex-col justify-between hover:border-brand-purple transition-all duration-300 bg-white shadow-2xs space-y-4">
                       {isEditing ? (
@@ -3112,6 +3151,11 @@ export default function Dashboard({
                                     בעל העסק
                                   </span>
                                 )}
+                                {member.isActive === false && (
+                                  <span className="px-1.5 py-0.5 bg-gray-200 text-gray-600 text-[8px] font-bold rounded">
+                                    לא פעיל
+                                  </span>
+                                )}
                               </h4>
                             </div>
                             <Shield className="w-8 h-8 text-brand-purple/20" />
@@ -3125,12 +3169,12 @@ export default function Dashboard({
                               >
                                 ערוך פרטים 📝
                               </button>
-                              {authorizedUser?.role === "SUPER_ADMIN" && member.id !== authenticatedStaffId && (
+                              {canDeactivateMember && (
                                 <button
                                   onClick={() => handleDeleteStaffMember(member.id, member.name)}
                                   className="px-3 py-1.5 border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold rounded-xl cursor-pointer transition-colors"
                                 >
-                                  מחק עובד 🗑️
+                                  הסרת איש צוות
                                 </button>
                               )}
                             </div>
@@ -3238,14 +3282,14 @@ export default function Dashboard({
                     const targetHoursStaffId =
                       selectedHoursStaffId ||
                       authenticatedStaffId ||
-                      staff[0]?.id ||
+                      activeStaff[0]?.id ||
                       "";
                     const defaultHours = [
-                      { dayIndex: 0, dayName: "ראשון", enabled: true, startTime: "09:00", endTime: "18:00" },
-                      { dayIndex: 1, dayName: "שני", enabled: true, startTime: "09:00", endTime: "18:00" },
-                      { dayIndex: 2, dayName: "שלישי", enabled: true, startTime: "09:00", endTime: "18:00" },
-                      { dayIndex: 3, dayName: "רביעי", enabled: true, startTime: "09:00", endTime: "18:00" },
-                      { dayIndex: 4, dayName: "חמישי", enabled: true, startTime: "09:00", endTime: "18:00" },
+                      { dayIndex: 0, dayName: "ראשון", enabled: false, startTime: "09:00", endTime: "18:00" },
+                      { dayIndex: 1, dayName: "שני", enabled: false, startTime: "09:00", endTime: "18:00" },
+                      { dayIndex: 2, dayName: "שלישי", enabled: false, startTime: "09:00", endTime: "18:00" },
+                      { dayIndex: 3, dayName: "רביעי", enabled: false, startTime: "09:00", endTime: "18:00" },
+                      { dayIndex: 4, dayName: "חמישי", enabled: false, startTime: "09:00", endTime: "18:00" },
                       { dayIndex: 5, dayName: "שישי", enabled: false, startTime: "09:00", endTime: "13:00" },
                       { dayIndex: 6, dayName: "שבת", enabled: false, startTime: "09:00", endTime: "18:00" }
                     ];
@@ -3274,7 +3318,7 @@ export default function Dashboard({
                               onChange={(e) => setSelectedHoursStaffId(e.target.value)}
                               className="px-2.5 py-1 border border-gray-250 rounded-xl text-xs outline-none bg-white font-semibold text-gray-700 cursor-pointer"
                             >
-                              {staff.map(s => (
+                              {activeStaff.map(s => (
                                 <option key={s.id} value={s.id}>{s.name} ({s.role === "admin" ? "מנהל" : "צוות"})</option>
                               ))}
                             </select>
@@ -3362,7 +3406,7 @@ export default function Dashboard({
                     ההרשאות נאכפות ב־Supabase באמצעות Session ו־RLS. מנהל אינו יכול לצפות בסיסמאות או בקודי PIN של עובדים.
                   </p>
                   <div className="space-y-2 text-xs">
-                    {staff.map((member) => (
+                    {activeStaff.map((member) => (
                       <div key={member.id} className="p-3 bg-white border border-gray-100 rounded-xl flex justify-between items-center">
                         <div className="text-right">
                           <span className="font-bold">{member.name} ({member.role === "admin" ? "מנהל ראשי" : "ספר צוות"})</span>
@@ -3425,6 +3469,7 @@ export default function Dashboard({
                   placeholder="למשל: תספורת ודירוג פרימיום"
                   value={serviceForm.name}
                   onChange={(e) => setServiceForm({...serviceForm, name: e.target.value})}
+                  readOnly={Boolean(editingService)}
                   className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs text-left outline-none focus:border-brand-purple"
                 />
               </div>
@@ -3462,6 +3507,7 @@ export default function Dashboard({
                   value={serviceForm.desc}
                   rows={3}
                   onChange={(e) => setServiceForm({...serviceForm, desc: e.target.value})}
+                  readOnly={Boolean(editingService)}
                   className="w-full px-3 py-2 border border-gray-200 rounded-xl text-xs text-left outline-none focus:border-brand-purple resize-none"
                 />
               </div>
@@ -3516,7 +3562,7 @@ export default function Dashboard({
                 onClick={confirmModal.onConfirm}
                 className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-sm"
               >
-                אישור ומחיקה
+                {confirmModal.confirmLabel}
               </button>
             </div>
           </div>

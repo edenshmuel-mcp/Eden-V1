@@ -5,7 +5,9 @@ import type {
   BookingOption,
   BookingService,
   BookingStaff,
+  BookingStaffService,
 } from "../types/backend";
+import { getEffectiveServicesForStaff } from "../lib/staff-services";
 import { throwIfError } from "./errors";
 
 type StaffRow = {
@@ -13,6 +15,18 @@ type StaffRow = {
   display_name: string;
   bio: string | null;
   avatar_url: string | null;
+};
+
+type WorkingHoursRow = {
+  staff_id: string;
+  weekday: number;
+};
+
+type StaffServiceRow = {
+  staff_id: string;
+  service_id: string;
+  price_override_agorot: number | null;
+  duration_override_minutes: number | null;
 };
 
 type ServiceRow = {
@@ -57,6 +71,7 @@ export async function getBookingCatalog(forceRefresh = false): Promise<BookingCa
     categoriesResult,
     servicesResult,
     staffServicesResult,
+    workingHoursResult,
     groupsResult,
     optionsResult,
   ] = await Promise.all([
@@ -90,8 +105,16 @@ export async function getBookingCatalog(forceRefresh = false): Promise<BookingCa
       .order("sort_order"),
     supabase
       .from("staff_services")
-      .select("staff_id, service_id")
+      .select(
+        "staff_id, service_id, price_override_agorot, duration_override_minutes",
+      )
       .eq("is_active", true),
+    supabase
+      .from("staff_working_hours")
+      .select("staff_id, weekday")
+      .eq("branch_id", MASTER_TOR_BRANCH_ID)
+      .eq("is_active", true)
+      .order("weekday"),
     supabase
       .from("service_option_groups")
       .select("id, service_id, slug")
@@ -110,6 +133,7 @@ export async function getBookingCatalog(forceRefresh = false): Promise<BookingCa
     categoriesResult.error,
     servicesResult.error,
     staffServicesResult.error,
+    workingHoursResult.error,
     groupsResult.error,
     optionsResult.error,
   ].forEach(throwIfError);
@@ -150,20 +174,33 @@ export async function getBookingCatalog(forceRefresh = false): Promise<BookingCa
     }),
   );
 
+  const workingWeekdaysByStaff: Record<string, number[]> = {};
+  for (const row of (workingHoursResult.data || []) as WorkingHoursRow[]) {
+    workingWeekdaysByStaff[row.staff_id] ||= [];
+    if (!workingWeekdaysByStaff[row.staff_id].includes(row.weekday)) {
+      workingWeekdaysByStaff[row.staff_id].push(row.weekday);
+    }
+  }
+
   const staff: BookingStaff[] = ((staffResult.data || []) as StaffRow[]).map((row) => ({
     id: row.id,
     name: row.display_name,
     bio: row.bio || undefined,
     avatarUrl: row.avatar_url || undefined,
+    workingWeekdays: workingWeekdaysByStaff[row.id] || [],
   }));
 
   const staffServiceIds: Record<string, string[]> = {};
-  for (const row of (staffServicesResult.data || []) as Array<{
-    staff_id: string;
-    service_id: string;
-  }>) {
+  const staffServices: Record<string, BookingStaffService[]> = {};
+  for (const row of (staffServicesResult.data || []) as StaffServiceRow[]) {
     staffServiceIds[row.staff_id] ||= [];
     staffServiceIds[row.staff_id].push(row.service_id);
+    staffServices[row.staff_id] ||= [];
+    staffServices[row.staff_id].push({
+      serviceId: row.service_id,
+      priceOverrideAgorot: row.price_override_agorot,
+      durationOverrideMinutes: row.duration_override_minutes,
+    });
   }
 
   const business = businessResult.data as {
@@ -197,6 +234,7 @@ export async function getBookingCatalog(forceRefresh = false): Promise<BookingCa
     staff,
     services,
     staffServiceIds,
+    staffServices,
   };
 
   return catalogCache;
@@ -206,10 +244,19 @@ export function clearCatalogCache() {
   catalogCache = null;
 }
 
-export async function getLegacyServicesForStaff(staffId: string) {
-  const catalog = await getBookingCatalog();
-  const allowedServiceIds = new Set(catalog.staffServiceIds[staffId] || []);
-  const services = catalog.services.filter((service) => allowedServiceIds.has(service.id));
+export function getServicesForStaff(catalog: BookingCatalog, staffId: string) {
+  return getEffectiveServicesForStaff(
+    catalog.services,
+    catalog.staffServices[staffId] || [],
+  );
+}
+
+export async function getLegacyServicesForStaff(
+  staffId: string,
+  forceRefresh = false,
+) {
+  const catalog = await getBookingCatalog(forceRefresh);
+  const services = getServicesForStaff(catalog, staffId);
 
   return {
     maleServices: services
